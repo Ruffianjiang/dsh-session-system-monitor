@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="dshSystemMonitorStroke" x1="4" y1="5" x2="32" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3F7DF4"/>
+      <stop offset="1" stop-color="#2BAEAA"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="5.5" width="28" height="19.5" rx="4" fill="none" stroke="url(#dshSystemMonitorStroke)" stroke-width="2.4"/>
+  <path d="M18 25v5.5M12 30.5h12" fill="none" stroke="#3F7DF4" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M8 16.5h4l2.4-4.8 3.8 9 2.6-5.4 1.7 2.8h4.7" fill="none" stroke="#3F7DF4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

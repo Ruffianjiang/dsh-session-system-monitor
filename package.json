@@ -1,0 +1,58 @@
+{
+  "name": "dsh-session-system-monitor",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "System monitor section for the DeepSeek Harness Session panel: live CPU, memory, disks, GPU, and network speed.",
+  "license": "MIT",
+  "author": "Ruffianjiang",
+  "homepage": "https://github.com/Ruffianjiang/dsh-session-system-monitor#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ruffianjiang/dsh-session-system-monitor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ruffianjiang/dsh-session-system-monitor/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "system-monitor",
+    "cpu",
+    "memory",
+    "gpu",
+    "network"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-session-panel"
+      ]
+    }
+  }
+}
