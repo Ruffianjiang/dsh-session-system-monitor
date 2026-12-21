@@ -2,7 +2,7 @@
 
 为 DeepSeek Harness 的右侧会话面板增加一个 **系统监控** 分区。它和“环境”“子智能体”“后台任务”（Environment / Subagents / Background jobs）在同一个面板里，默认排在“环境”之后。
 
-A System monitor section for the DeepSeek Harness Session panel, showing live CPU, memory, fixed disks, GPU, network speed, top processes, combined CPU+GPU energy, and an estimated electricity cost (not whole-machine power), with Host-retained 60s/5m/15m/1h histories, configurable threshold alerts, HUD badges, alert snoozing, and disk/memory forecasts.
+A System monitor section for the DeepSeek Harness Session panel, showing live CPU, memory, fixed disks, GPU, network speed, top processes, combined CPU+GPU energy, and an estimated electricity cost (not whole-machine power), with durable 60s/5m/15m/1h histories, configurable threshold alerts, sustained process alerts, electricity budgets, HUD badges, alert snoozing, and disk/memory forecasts.
 
 ## 功能
 
@@ -19,12 +19,15 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 - CPU / 内存 / 磁盘 / GPU / 网络每项带趋势 sparkline；展开后可切换 `60 秒 / 5 分钟 / 15 分钟 / 1 小时`，并显示趋势平均值和峰值
 - 能耗展开后有 4 条趋势：累计耗电、CPU+GPU 总功耗、CPU 实时功耗、GPU 实时功耗；都带平均值和峰值，并跟随所选时间范围
 - **阈值事件**：CPU 持续高占用、内存压力、GPU 持续高占用、磁盘空间、GPU 温度 / 功耗保护；事件记录开始、结束、持续时长、当前值与峰值，最近 7 天保存在本机
+- **长时间占用进程**：按 PID + 启动时间跟踪 Top 3 进程；同一进程持续留在 Top 3 且平均 CPU 或工作集占比超过阈值后生成进程事件。CPU / 内存阈值默认 `25% / 20%`，持续 `300 秒`，可在设置中修改
+- **原始历史恢复**：最近约 16 分钟原始样本会周期性写入本机存储；重启 DSH 后恢复 `60 秒 / 5 分钟 / 15 分钟` 曲线，并继续用于滚动告警预热（最多回退约 30 秒未落盘的样本）
+- **电费预算**：可启用累计电费预算；达到 `80%` 为注意、`100%` 为风险、低于 `75%` 后结束。它跟随当前显示的累计口径（自上次重置；未重置则自开机），不是自然月账单
 - **HUD 徽标**：会话顶栏和/或侧栏底部显示活动提醒的注意 / 风险数量；点击打开右侧“系统监控”标签。可在设置中分别开关，默认只在有活动提醒时出现
 - **提醒降噪**：每个活动事件可稍后提醒 `15 分钟 / 1 小时`，或恢复提醒；静音期间 HUD 隐藏，但活动事件和事件记录仍保留
 - **事件证据**：事件附带当时的主要进程（名称 / PID / CPU / 内存）、磁盘可用空间或 GPU 名称，并随事件历史保留
 - **趋势预测**：磁盘写满时间 ETA 与内存压力趋势；至少约 10 分钟样本才显示，超过 7 天显示“7 天以上”，波动大时标注低置信度
 - 顶部状态结论显示正常 / 观察趋势中 / 部分指标不可用，或活动事件的注意 / 风险数量；监控区顶部显示活动事件，并可展开“事件记录”
-- **设置 → 系统监控**：电价、采样间隔、提醒阈值与持续时间、HUD 开关、显示指标和“恢复默认值”
+- **设置 → 系统监控**：按可折叠分组显示电价与采样、提醒规则、电费预算、显示与 HUD；可恢复默认值，布局更紧凑
 - 默认紧凑显示，点击任意指标行展开使用率条、详细数据和趋势统计
 - 展开的行头使用高亮背景、左侧强调条和分隔线，详情面板作为独立表面呈现；同时展开多项时也能看清各行头属于哪一块
 - 指标行固定为左中右三列的网格：左侧标签、中间居中数值、右侧趋势与展开箭头；网络速率的两行和能耗行也使用同样的三列结构
@@ -75,7 +78,7 @@ dsh plugin add ./dsh-session-system-monitor
 6. 面板顶部的下拉框可切换趋势范围 `60 秒 / 5 分钟 / 15 分钟 / 1 小时`；“事件记录”用于查看最近的事件。
 7. 有活动提醒时，会话顶栏和侧栏底部会出现 `注意 N` / `风险 N` 徽标；点击徽标会在右侧打开“系统监控”标签。设置中可以分别关闭顶栏或侧栏 HUD。
 8. 在活动事件卡片上可点 **稍后提醒** 的 `15 分钟` 或 `1 小时`；静音期间 HUD 不计数，但活动事件仍留在面板里，可点 **恢复提醒**。静音状态保存在当前页面的本地存储中；重置统计会一并清除。
-9. 打开 DSH 的 **设置 → 系统监控**，可修改电价、采样间隔、提醒阈值、HUD 开关和显示指标。默认电价为 `0.50 元/kWh`；保存后约 2 秒内生效。
+9. 打开 DSH 的 **设置 → 系统监控**，可修改电价、采样间隔、提醒规则（含进程持续占用）、电费预算、HUD 开关和显示指标。设置页按可折叠分组显示，常用组默认展开；默认电价为 `0.50 元/kWh`，保存后约 2 秒内生效。
 
 系统监控的入口仍由每个会话的会话面板承载（DSH 的 `conversation.session.panel.section` 槽位是 session 作用域）。但在同一 DSH 窗口内，后台轮询、趋势历史和展开状态是共享的：切换会话不会重新累计。历史记录移到 Host 后，刷新页面也不会丢失最近的历史；只有“重置统计”会清空趋势。
 
@@ -99,17 +102,19 @@ dsh plugin add ./dsh-session-system-monitor
 
 ## 长期历史、提醒与设置
 
-- **历史在 Host 侧**：Host 在内存中保留最近约 16 分钟的原始采样，覆盖 `60 秒 / 5 分钟 / 15 分钟` 范围；每分钟保存一个采样点，覆盖 `1 小时` 范围。分钟历史与事件写入 DSH 本地存储域 `session_system_monitor`。刷新页面或切换会话不会丢历史；重启 DSH 后会恢复分钟历史和事件，原始采样重新积累。
+- **历史在 Host 侧**：Host 保留最近约 16 分钟的原始采样，覆盖 `60 秒 / 5 分钟 / 15 分钟` 范围；每分钟保存一个采样点，覆盖 `1 小时` 范围。分钟历史与事件写入 DSH 本地存储域 `session_system_monitor`，原始采样环约每 30 秒写入 `raw/ring`。刷新页面或切换会话不会丢历史；重启 DSH 后会恢复分钟历史、最近约 15 分钟原始环（最多回退约 30 秒未落盘样本）和事件。
 - **CPU / GPU 持续高占用**：对最近一段时间的平均值判断，默认 CPU 达到 `85%`、GPU 达到 `90%`，持续 `300 秒` 后触发。阈值和持续时间可在设置中修改（持续 30–900 秒，采样 1–60 秒）。
 - **内存压力**：取“可用内存不足比例”和“提交量 / 提交上限”中较高者，默认达到 `85%` 并持续 `300 秒` 后触发；不是只看已用内存百分比。
 - **磁盘空间**：每个固定盘分别判断，默认已用达到 `90%` 立即触发，不等待持续时间。达到阈值 + 5 个百分点（默认 `95%`）为风险级别。
 - **GPU 保护**：GPU 温度 `≥ 85°C`、GPU 功耗达到上限的 `95%` 仍为固定安全提醒（`90°C` / `100%` 为风险级别）；它们也进入事件记录。
 - **事件**：每项条件只保留一个活动事件，并记录当前值、峰值、阈值、持续时间和结束时间。退出有滞后，避免在阈值附近反复开关；最近的已结束事件保留约 7 天。顶部的活动事件是 Host 判断结果，`事件记录` 列出最近事件，客户端不会再次按旧阈值重复判断。
 - **事件证据**：事件开始时附带当前相关进程（名称、PID、CPU、内存）、磁盘可用 / 总容量或 GPU 名称，供事件卡片和事件记录查看；这些证据随事件写入本地存储。
+- **长时间占用进程**：Windows 的 Top 3 CPU / 内存样本按 `PID + 启动时间` 跟踪，进程必须连续留在相应 Top 3 列表，平均 CPU（占全部逻辑核心）或工作集（占物理内存）达到阈值且满足持续时间后才触发 `processCpu` / `processMemory` 事件。默认阈值为 CPU `25%` / 内存 `20%`，持续 `300 秒`；离开 Top 3 或低于退出阈值后事件结束，不会结束进程。
+- **电费预算**：开启后按当前显示的累计电费判断（存在 `sinceResetWh` 时用它，否则用 `combinedSinceBootWh`）；达到预算 `80%` 开始注意、`100%` 升级为风险，低于 `75%` 结束。预算不是自然月账单，重置统计会重新开始这个累计口径。
 - **趋势预测**：用分钟级历史对磁盘可用空间做线性趋势，给出写满预计时间；对内存压力做趋势方向和达到阈值所需时间。两种预测都至少需要约 10 分钟且覆盖率足够的样本；磁盘超过 7 天显示“7 天以上”，拟合波动大时标注“低置信度”。预测只作为参考，不替代阈值事件。
-- **设置**：`设置 → 系统监控` 中可改电价、采样间隔、CPU / 内存 / GPU 阈值与持续秒数、磁盘阈值、启用开关、HUD 开关和显示指标；“恢复默认值”会清除这些覆盖并回到上述默认值。显示指标只影响界面，采集和提醒仍继续。
-- **重置统计**：清空原始和分钟趋势、结束活动事件、清除本窗口的稍后提醒并重新建立能耗基线；已结束的事件记录保留。重置基线只保存在当前 DSH 进程内。
-- v1.6 为提醒闭环与预测；长时间占用进程、重启后保留原始历史、电费预算、设置页折叠、6 / 24 小时历史和磁盘延迟仍在后续版本。
+- **设置**：`设置 → 系统监控` 使用可折叠分组：电价与采样、提醒规则（含进程持续占用）、电费预算、显示与 HUD；常用组默认展开，滚动位置更短。“恢复默认值”会清除这些覆盖并回到上述默认值。显示指标只影响界面，采集和提醒仍继续。
+- **重置统计**：清空原始和分钟趋势、结束活动事件、清除本窗口的稍后提醒、清空进程跟踪窗口并重新建立能耗基线；已结束的事件记录保留。重置基线只保存在当前 DSH 进程内。
+- v1.7 已包含长时间占用进程、原始历史恢复、电费预算和设置页折叠；6 / 24 小时历史、导出 / 日报与磁盘延迟仍在后续版本。
 
 ## 关于整机功耗
 
@@ -124,11 +129,11 @@ Windows 不提供墙插 / 电源（PSU）整机功耗的公共传感器接口；
 - 部分 NVIDIA GPU 不提供累计能量计数器，或 Windows 不暴露 RAPL 时，对应来源显示不可用
 - 需要准确的整机累计耗电时，请使用外接智能插座或支持的主板 / PSU 传感器
 
-“重置统计”不会清零硬件计数器：它建立新的基线，让“自上次重置”的能耗与电费从 0 开始，同时保留 CPU 自开机与 GPU 自驱动加载的累计值及对应的自开机电费。重置基线只保存在本次 DSH 进程内，重启 DSH 后会失去这个基线；展开状态会随页面刷新重置；分钟历史和事件记录持久化，原始采样按 Host 进程重新积累。电价、采样、阈值和显示设置与重置基线不同，它们保存在 profile 配置中，重启后仍然生效。
+“重置统计”不会清零硬件计数器：它建立新的基线，让“自上次重置”的能耗与电费从 0 开始，同时保留 CPU 自开机与 GPU 自驱动加载的累计值及对应的自开机电费。重置基线只保存在本次 DSH 进程内，重启 DSH 后会失去这个基线；展开状态会随页面刷新重置。分钟历史、最近约 15 分钟原始采样环和事件会持久化并在重启后恢复（原始环最多回退约 30 秒未落盘样本）。电价、采样、阈值、预算和显示设置与重置基线不同，它们保存在 profile 配置中，重启后仍然生效。
 
 ### English quick start
 
-Open a session and find the **System monitor** section in the Session panel. The **HUD** badge appears in the conversation header and sidebar footer while alerts are active; click it to open System monitor in the right sidebar. Use the range selector for **60s / 5m / 15m / 1h** trends and **Events** for recent threshold history with evidence. Each active alert can be snoozed for **15 minutes or 1 hour**. Open **Settings → System monitor** to change the electricity price (default **0.50 CNY/kWh**), sampling interval, alert thresholds, HUD positions, or visible metrics. Disk fill ETA and memory pressure trends appear after about ten minutes of samples. To install after publishing, search for `dsh-session-system-monitor` under **Plugins → Discover**, or run `dsh plugin add dsh-session-system-monitor`.
+Open a session and find the **System monitor** section in the Session panel. The **HUD** badge appears in the conversation header and sidebar footer while alerts are active; click it to open System monitor in the right sidebar. Use the range selector for **60s / 5m / 15m / 1h** trends and **Events** for recent threshold history with evidence. Each active alert can be snoozed for **15 minutes or 1 hour**. **Settings → System monitor** is now split into collapsible groups for price & sampling, alert rules (including sustained process use, default 25% CPU / 20% memory for 300s), a cumulative electricity budget (80% warning, 100% critical), and display & HUD. The latest ~15 minutes of raw samples are persisted and restored after a DSH restart. Disk fill ETA and memory pressure trends appear after about ten minutes of samples. To install after publishing, search for `dsh-session-system-monitor` under **Plugins → Discover**, or run `dsh plugin add dsh-session-system-monitor`.
 
 ## 数据来源
 
@@ -137,13 +142,15 @@ Open a session and find the **System monitor** section in the Session panel. The
 - Windows 上通过 `nvidia-smi` 读取 GPU 的使用率、显存、温度、功耗与功耗上限；没有 `nvidia-smi` 时只显示通过 WMI 检测到的显卡名称。
 - Windows 的内存缓存 / 提交量与每盘读写速度来自固定的 .NET 性能计数器（`Memory`、`LogicalDisk`）；其他平台不显示这些字段。
 - Windows 网速来自 `Get-NetAdapterStatistics` 的每网卡累计收发字节；默认接口通过 `Get-NetRoute` 的 IPv4 默认路由确定。Linux 读取 `/proc/net/dev` 与 `/proc/net/route`。其他平台暂无网络速率数据。
-- CPU / 内存 Top 3 进程仅在 Windows 上采样：使用 .NET `Process.GetProcesses()`，按约 2 秒间隔比较 `TotalProcessorTime` 与 `WorkingSet64`。CPU 百分比按全部逻辑核心容量计算，与任务管理器口径近似；已排除 Idle 与采样辅助进程自身。
+- CPU / 内存 Top 3 进程仅在 Windows 上采样：使用 .NET `Process.GetProcesses()`，按约 2 秒间隔比较 `TotalProcessorTime` 与 `WorkingSet64`，并读取 `StartTime` 作为 `startedAt`（读取失败时为 `null`）。CPU 百分比按全部逻辑核心容量计算，与任务管理器口径近似；已排除 Idle 与采样辅助进程自身。
 - CPU 封装能耗来自 Windows `Energy Meter` 性能计数器中实例名以 `PKG` 结尾的 RAPL 通道（`Energy` 原始单位为 picowatt-hour，`Power` 单位为 milliwatt）；没有该计数器时显示不可用。
 - GPU 累计能量在同一个 Windows 采样辅助进程中通过 `nvml.dll` 的 `nvmlDeviceGetTotalEnergyConsumption` 读取，单位 millijoule（mJ），换算为 Wh 后与 CPU 封装相加；`nvidia-smi` 只提供瞬时功耗，不能替代这个累计计数器。
 - 电价来自 Host 插件的 Schemastery `Config`（`electricityPriceYuanPerKwh`，volatile 字段，默认 `0.5`，范围 `0..100` 元/kWh）；通过 DSH 设置表单保存到 profile 配置。快照中的 `energy.priceYuanPerKwh` 来自该配置，客户端只做 `Wh / 1000 × price` 的电费换算。
-- Host 在每次采样后生成紧凑历史样本（CPU、内存压力、磁盘、GPU、网络、功耗、能耗），原始样本保留约 16 分钟；每到新的一分钟把上一分钟的样本写入 `session_system_monitor/minutes`，并在下次启动时恢复最近约 1 小时。原始样本不写盘，重启后重新积累。
+- Host 在每次采样后生成紧凑历史样本（CPU、内存压力、磁盘、GPU、网络、功耗、能耗），原始样本保留约 16 分钟；每到新的一分钟把上一分钟的样本写入 `session_system_monitor/minutes`，并在下次启动时恢复最近约 1 小时。原始样本环约每 30 秒写入 `session_system_monitor/raw/ring`，重启后恢复最近约 15 分钟；上次刷盘之后的样本最多丢失约 30 秒。重置统计会清空该环。
 - CPU / GPU / 内存的阈值事件使用滚动时间窗平均值，磁盘 / GPU 温度 / GPU 功耗使用当前样本；每次采样的中间值不写入事件，只有状态变化、严重级别变化和活动期间的周期性持久化会更新 `session_system_monitor/events`。未完成的事件会在重启后按最后看到的时间结束，避免重新打开旧的活动提示。
 - 事件证据来自事件开始时的同一次 Host 快照：CPU 事件取 `processes.topCpu[0]`，内存事件取 `processes.topMemory[0]`，磁盘事件取对应盘的可用 / 总容量，GPU 相关事件取相关读数最高的 GPU 名称。证据随事件保存，因此 CPU / 内存事件会保存进程名和 PID；它们仍只在本机存储，不会上传。
+- 进程持续占用判断只使用当前仍在 `topCpu` / `topMemory` 的 Top 3；同一 `PID + startedAt` 必须连续出现在同一列表。平均值超过 CPU 或内存阈值（均为百分比）并满足持续时间、样本覆盖后触发对应事件；离开 Top 3 或低于退出阈值后结束。这个检查不会结束、暂停或修改任何进程。
+- 电费预算读取 Host 的 `electricityPriceYuanPerKwh` 与当前累计能量（已重置用 `sinceResetWh`，否则用 `combinedSinceBootWh`），再乘以电价与预算配置生成预算条件；它只生成提醒事件，不改变电价或硬件计数器。
 - 写满预测和内存趋势从最近 1 小时分钟样本做线性回归；至少约 10 分钟且覆盖率足够的样本才返回结果。样本不足返回 `collecting`，可用空间不下降 / 内存压力平稳返回 `stable`；低拟合度或低覆盖率返回低置信度，不用缺失数据虚构预测。
 - 磁盘列表在 Windows 上仅包含固定盘（`DriveType=3`）；其他平台显示 `/`。
 - 所有采样都在本机完成，不发送到网络。快照接口要求已认证的 owner 会话，其他访问者会收到 403。
@@ -159,11 +166,13 @@ Open a session and find the **System monitor** section in the Session panel. The
 - 磁盘写满 ETA 和内存趋势是线性外推，只在样本足够时出现，不是保证。样本不足显示“样本不足”，超过 7 天显示“7 天以上”，低拟合度会标注低置信度；内存趋势不叫“内存泄漏诊断”，也不默认触发告警。
 - 若任何指标或扩展细项（每核占用、内存缓存 / 提交、磁盘读写、GPU 温度 / 功耗、网卡明细）尚无读数，状态行会显示“部分指标不可用”，相应展开项也会显示“暂不可用”，不会宣称全部正常。系统刚启动时这些 Windows 扩展字段可能在首条快照后几秒内补齐。
 - CPU、内存压力、GPU 高占用的默认为 85% / 85% / 90%，各持续 300 秒后触发；磁盘已用 ≥ 90% 立即触发。阈值与持续秒数可在设置中修改。达到阈值为注意，达到阈值 + 5 个百分点为风险。没有足够历史时不会为了凑告警而提前触发。
+- 进程持续占用默认阈值为 CPU 25% / 内存 20%，持续 300 秒；只在 Windows 的 Top 3 中判断，同一 `PID + 启动时间` 必须连续出现。进程离开 Top 3 或平均值低于退出阈值后会结束事件。`startedAt` 读取失败时只能用 PID 作为身份，可能无法识别极少数 PID 复用情况；不会结束进程。
+- 电费预算默认关闭；开启后按当前累计电费的同一口径计算（自上次重置；未重置则自开机），不是自然月账单。达到 80% 为注意，100% 为风险，低于 75% 结束；电价或预算修改后当前预算事件会按新值重算。重置统计会重新开始这个累计口径。
 - GPU 温度 ≥ 85°C 时提示，≥ 90°C 时为风险；功耗达到功耗上限的 95% 时提示，≥ 100% 时为风险。这两项仍为固定保护阈值；没有实时 NVIDIA 读数的显卡不会显示这些提示。
-- 趋势范围可选 `60 秒 / 5 分钟 / 15 分钟 / 1 小时`。Host 原始采样保留约 16 分钟（重启 DSH 后重新积累）；分钟级历史保留约 1 小时并持久化；已结束的事件记录保留约 7 天并持久化。Host 采样只实例化一份，页面轮询、历史和展开状态在同一 DSH 窗口内跨会话共享。展开状态、趋势数据和重置基线不写入 DSH profile 配置；电价、采样、阈值和显示设置写入插件配置。
+- 趋势范围可选 `60 秒 / 5 分钟 / 15 分钟 / 1 小时`。Host 原始采样保留约 16 分钟并约每 30 秒持久化，重启 DSH 后会恢复（最多回退 30 秒未落盘）；分钟级历史保留约 1 小时并持久化；已结束的事件记录保留约 7 天并持久化。Host 采样只实例化一份，页面轮询、历史和展开状态在同一 DSH 窗口内跨会话共享。展开状态、趋势数据和重置基线不写入 DSH profile 配置；电价、采样、阈值、进程、预算和显示设置写入插件配置。
 - 每块磁盘 / 每块 GPU 分别绘制趋势；网络趋势线使用上传 + 下载合计速率，展开后可看到上传与下载各自的均值 / 峰值。
 - Top 3 进程仅支持 Windows；CPU 百分比是单个进程占总逻辑核心容量的比例，不会把多核使用率相加成 100%。内存排行使用工作集（WorkingSet64），不是私有提交内存。
-- CPU+GPU 能耗与整机功耗的边界见上方“关于整机功耗”；电费边界见“关于电费估算”。重置只建立新的能耗与电费基线，不写硬件计数器；重置基线不会持久化到磁盘。设置通过 Schemastery `Config` 持久化；阈值范围 1–100%，持续时间 30–900 秒，采样 1–60 秒，电价 0–100 元/kWh。
+- CPU+GPU 能耗与整机功耗的边界见上方“关于整机功耗”；电费边界见“关于电费估算”。重置只建立新的能耗与电费基线，不写硬件计数器；重置基线不会持久化到磁盘。设置通过 Schemastery `Config` 持久化；阈值范围 1–100%，持续时间 30–900 秒，采样 1–60 秒，电价 0–100 元/kWh，电费预算 0–100000 元。
 - 非 NVIDIA 显卡没有实时利用率，只显示名称。
 - 网速是所有网卡（含虚拟网卡）的合计值，因此隧道或虚拟交换机流量可能被重复计入。
 - 当前版本在 Windows 11、NVIDIA RTX 3070 Ti 上实际调用过 Host 采样器；Linux 网速解析有单元测试，其他平台未实机运行。
@@ -216,6 +225,7 @@ Open a session and find the **System monitor** section in the Session panel. The
   "preferences": {
     "samplingIntervalSeconds": 2,
     "hud": { "topbar": true, "sidebar": true },
+    "budget": { "enabled": false, "limitYuan": 10 },
     "visible": {
       "cpu": true, "memory": true, "disks": true, "gpu": true,
       "network": true, "processes": true, "energy": true
@@ -228,15 +238,15 @@ Open a session and find the **System monitor** section in the Session panel. The
 }
 ```
 
-`disks[]` 还包含标签、容量与使用率；`gpu.gpus[]` 还包含名称、使用率、显存、温度与功耗；`network.interfaces[]` 每项为 `{ "name", "downBps", "upBps" }`。`readBps` / `writeBps`、`cacheBytes`、`committedBytes`、`commitLimitBytes` 与 `powerLimitW` 在不支持的平台上为 `null`。`processes.topCpu` / `processes.topMemory` 每项为 `{ "name", "pid", "cpuPercent", "memoryBytes" }`。
+`disks[]` 还包含标签、容量与使用率；`gpu.gpus[]` 还包含名称、使用率、显存、温度与功耗；`network.interfaces[]` 每项为 `{ "name", "downBps", "upBps" }`。`readBps` / `writeBps`、`cacheBytes`、`committedBytes`、`commitLimitBytes` 与 `powerLimitW` 在不支持的平台上为 `null`。`processes.topCpu` / `processes.topMemory` 每项为 `{ "name", "pid", "cpuPercent", "memoryBytes", "startedAt" }`；`startedAt` 是进程启动时间（epoch 毫秒），Windows 读取失败时为 `null`。
 
 `energy.cpuSinceBootWh` 是 CPU 封装自开机的累计耗电（Wh）；`gpuSinceDriverWh` 是 GPU 自驱动加载的累计耗电；`combinedSinceBootWh` 是可用来源的合计；`sinceResetWh` 仅在调用过重置后非空；`cpuPowerW` 是当前 CPU 封装功率；`gpuSupportedDevices` / `gpuTotalDevices` 表示多少块 GPU 提供了累计能量；`priceYuanPerKwh` 是当前生效电价（默认 `0.5`）；`monitorStartedAt` / `observedMs` 是本次 Host 监测开始时间和已经历的毫秒数；`cpuBootAt` 是根据系统 uptime 估算的开机时间；`resetAt` 是最近一次重置时间。它们都不代表整机功耗。电费由客户端按当前显示口径换算，不改变这些能量字段。
 
-`alerts.active` 是当前活动事件；每个事件包含 `id`、`ruleId`（CPU / 内存 / 磁盘 / GPU / GPU 温度 / GPU 功耗）、`scope`、`severity`、`startedAt`、`lastSeenAt`、`endedAt`、`peak`、`lastValue`、`threshold` 和 `windowSeconds`，以及可选的 `evidence`。`evidence` 可能出现 `processName`、`processPid`、`processCpuPercent`、`processMemoryBytes`（CPU / 内存事件）、`freeBytes`、`totalBytes`（磁盘事件）或 `gpuName`（GPU 相关事件）。
+`alerts.active` 是当前活动事件；每个事件包含 `id`、`ruleId`（CPU / 内存 / 磁盘 / GPU / GPU 温度 / GPU 功耗 / 进程 CPU / 进程内存 / 电费预算）、`scope`、`severity`、`startedAt`、`lastSeenAt`、`endedAt`、`peak`、`lastValue`、`threshold` 和 `windowSeconds`，以及可选的 `evidence`。`evidence` 可能出现 `processName`、`processPid`、`processCpuPercent`、`processMemoryBytes`（CPU / 内存 / 进程事件）、`freeBytes`、`totalBytes`（磁盘事件）或 `gpuName`（GPU 相关事件）。
 
 `predictions.disk` 按盘符返回 `state`（`collecting` / `stable` / `forecast`）、`freeBytes`、`slopeBytesPerHour`、`etaMs`、`beyondHorizon`、`confidence`（`high` / `medium` / `low`）、`sampleCount` 和 `spanMs`。`predictions.memory` 返回 `state`（`collecting` / `stable` / `rising` / `falling`）、`currentPressure`、`thresholdPercent`、`slopePercentPerHour`、`etaMs`、`confidence`、`sampleCount` 和 `spanMs`。预测由最近 1 小时分钟样本算出；样本不足时为 `collecting` 且 `etaMs` 为 `null`。
 
-`preferences` 是当前生效的采样、显示、HUD 和阈值配置。`hud.topbar` / `hud.sidebar` 分别对应 Config 的 `hudTopbarEnabled` / `hudSidebarEnabled`。
+`preferences` 是当前生效的采样、显示、HUD、预算和阈值配置。`hud.topbar` / `hud.sidebar` 分别对应 Config 的 `hudTopbarEnabled` / `hudSidebarEnabled`；`budget.enabled` / `budget.limitYuan` 对应 `electricityBudgetEnabled` / `electricityBudgetYuan`。进程阈值通过配置表单保存，并驱动 Host 的 `processCpu` / `processMemory` 事件。
 
 `GET /system-monitor/history?window=60s|5m|15m|1h`（owner 认证）返回：
 
@@ -259,7 +269,7 @@ Open a session and find the **System monitor** section in the Session panel. The
 
 `samples` 为按时间升序的紧凑历史。`60s` / `5m` / `15m` 返回 Host 原始采样；`1h` 返回分钟级样本。`events` 返回最近的事件（包含活动与已结束；默认最多 100 条）。无效的 `window` 返回 `400` 和 `invalid-window`。
 
-`POST /system-monitor/reset` 与快照接口一样要求 owner 认证，并需要 `x-dsh-system-monitor: reset` 请求头；成功后返回 `{ "ok": true, "resetAt": 123 }`。它清空 Host 的原始与分钟趋势、结束当前活动事件并把 CPU+GPU 合计能耗基线设为当前读数；已结束事件记录保留。客户端收到成功后还会清除本窗口的稍后提醒。
+`POST /system-monitor/reset` 与快照接口一样要求 owner 认证，并需要 `x-dsh-system-monitor: reset` 请求头；成功后返回 `{ "ok": true, "resetAt": 123 }`。它清空 Host 的原始与分钟趋势、结束当前活动事件、清空进程持续跟踪窗口并把 CPU+GPU 合计能耗基线设为当前读数；已结束事件记录保留。客户端收到成功后还会清除本窗口的稍后提醒。
 
 ## 开发与测试
 

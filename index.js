@@ -8,13 +8,17 @@ import {
   historyDomainSpec,
 } from './lib/history.js'
 import { analyzeForecasts } from './lib/forecast.js'
+import { makeBudgetCondition } from './lib/budget.js'
+import { ProcessTracker } from './lib/process.js'
 import { SystemMonitor } from './lib/monitor.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
 const RESET_ROUTE = '/system-monitor/reset'
 const HISTORY_ROUTE = '/system-monitor/history'
+const RAW_PERSIST_INTERVAL_MS = 30_000
 
 export const DEFAULT_ELECTRICITY_PRICE = 0.5
+export const DEFAULT_ELECTRICITY_BUDGET_YUAN = 10
 export const DEFAULT_SAMPLING_INTERVAL_SECONDS = DEFAULT_ALERT_SETTINGS.samplingIntervalSeconds
 const MAX_THRESHOLD_PERCENT = 100
 const MIN_DURATION_SECONDS = 30
@@ -47,6 +51,12 @@ export function normalizeAlertDuration(value, fallback) {
   return Math.round(seconds)
 }
 
+export function normalizeBudgetYuan(value) {
+  const budget = Number(value)
+  if (!Number.isFinite(budget) || budget < 0 || budget > 100_000) return DEFAULT_ELECTRICITY_BUDGET_YUAN
+  return Math.round(budget * 100) / 100
+}
+
 const visibleSetting = (field, label) => Schema.boolean()
   .default(true)
   .volatile()
@@ -60,6 +70,17 @@ export const Config = Schema.object({
     .default(DEFAULT_ELECTRICITY_PRICE)
     .volatile()
     .description('电价（元/kWh / CNY per kWh）；默认 0.50'),
+  electricityBudgetEnabled: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('启用累计电费预算提醒'),
+  electricityBudgetYuan: Schema.number()
+    .min(0)
+    .max(100_000)
+    .step(0.01)
+    .default(DEFAULT_ELECTRICITY_BUDGET_YUAN)
+    .volatile()
+    .description('累计电费预算（元）；默认 10'),
   samplingIntervalSeconds: Schema.number()
     .min(1)
     .max(60)
@@ -120,6 +141,31 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.gpu.durationSeconds)
     .volatile()
     .description('GPU 达到阈值后需要持续的秒数；默认 300'),
+  alertProcessEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.process.enabled)
+    .volatile()
+    .description('启用长时间占用进程提醒'),
+  processCpuThresholdPercent: Schema.number()
+    .min(1)
+    .max(100)
+    .step(1)
+    .default(DEFAULT_ALERT_SETTINGS.alerts.process.cpuThresholdPercent)
+    .volatile()
+    .description('进程 CPU 持续占用阈值（占全部逻辑核心，%）；默认 25'),
+  processMemoryThresholdPercent: Schema.number()
+    .min(1)
+    .max(100)
+    .step(1)
+    .default(DEFAULT_ALERT_SETTINGS.alerts.process.memoryThresholdPercent)
+    .volatile()
+    .description('进程工作集占物理内存阈值（%）；默认 20'),
+  processDurationSeconds: Schema.number()
+    .min(MIN_DURATION_SECONDS)
+    .max(MAX_DURATION_SECONDS)
+    .step(1)
+    .default(DEFAULT_ALERT_SETTINGS.alerts.process.durationSeconds)
+    .volatile()
+    .description('同一进程持续留在 Top 3 并超过阈值的秒数；默认 300'),
   showCpu: visibleSetting('showCpu', '显示 CPU 指标'),
   showMemory: visibleSetting('showMemory', '显示内存指标'),
   showDisks: visibleSetting('showDisks', '显示磁盘指标'),
@@ -221,6 +267,27 @@ export async function apply(ctx, config = {}) {
         },
         gpuTemp: { enabled: true, thresholdPercent: defaults.gpuTemp.thresholdPercent },
         gpuPower: { enabled: true, thresholdPercent: defaults.gpuPower.thresholdPercent },
+        process: {
+          enabled: readBoolean(config, 'alertProcessEnabled', defaults.process.enabled),
+          cpuThresholdPercent: normalizeAlertThreshold(
+            readSetting(config, 'processCpuThresholdPercent', defaults.process.cpuThresholdPercent),
+            defaults.process.cpuThresholdPercent,
+          ),
+          memoryThresholdPercent: normalizeAlertThreshold(
+            readSetting(config, 'processMemoryThresholdPercent', defaults.process.memoryThresholdPercent),
+            defaults.process.memoryThresholdPercent,
+          ),
+          durationSeconds: normalizeAlertDuration(
+            readSetting(config, 'processDurationSeconds', defaults.process.durationSeconds),
+            defaults.process.durationSeconds,
+          ),
+        },
+      },
+      budget: {
+        enabled: readBoolean(config, 'electricityBudgetEnabled', false),
+        yuan: normalizeBudgetYuan(
+          readSetting(config, 'electricityBudgetYuan', DEFAULT_ELECTRICITY_BUDGET_YUAN),
+        ),
       },
     }
   }
@@ -244,6 +311,10 @@ export async function apply(ctx, config = {}) {
         topbar: readBoolean(config, 'hudTopbarEnabled', true),
         sidebar: readBoolean(config, 'hudSidebarEnabled', true),
       },
+      budget: {
+        enabled: settings.budget.enabled,
+        limitYuan: settings.budget.yuan,
+      },
       thresholds: {
         cpu: settings.alerts.cpu.thresholdPercent,
         memory: settings.alerts.memory.thresholdPercent,
@@ -256,8 +327,10 @@ export async function apply(ctx, config = {}) {
   }
 
   const history = new MonitorHistory()
+  const processTracker = new ProcessTracker()
   let domain = null
   let storageWarned = false
+  let lastRawPersistAt = 0
   const warnStorage = error => {
     if (storageWarned) return
     storageWarned = true
@@ -303,6 +376,13 @@ export async function apply(ctx, config = {}) {
       if (minuteSamples.length > 0) history.restoreMinutes(minuteSamples, now)
       if (staleMinuteKeys.length > 0) void minuteTable.deleteMany(staleMinuteKeys).catch(warnStorage)
 
+      const rawSamples = []
+      for (const [, ring] of domain.table('raw').entries()) {
+        if (Array.isArray(ring?.samples)) rawSamples.push(...ring.samples)
+      }
+      if (rawSamples.length > 0) history.restoreRaw(rawSamples, now)
+      lastRawPersistAt = now
+
       const events = []
       for (const [, event] of domain.table('events').entries()) events.push(event)
       alerts.restoreEvents(events)
@@ -332,8 +412,24 @@ export async function apply(ctx, config = {}) {
         if (expiredKeys.length > 0) {
           void minuteTable.deleteMany(expiredKeys.map(key => `m_${key}`)).catch(warnStorage)
         }
+        if (snapshot.ts - lastRawPersistAt >= RAW_PERSIST_INTERVAL_MS) {
+          lastRawPersistAt = snapshot.ts
+          const rawTable = domain.table('raw')
+          void rawTable.put('ring', {
+            savedAt: snapshot.ts,
+            samples: history.rawSamples().slice(),
+          }).catch(warnStorage)
+        }
       }
-      alerts.evaluate(snapshot)
+      const settings = readSettings()
+      const extraConditions = processTracker.observe(snapshot, settings)
+      const budgetCondition = makeBudgetCondition(snapshot, {
+        enabled: settings.budget.enabled,
+        budgetYuan: settings.budget.yuan,
+        priceYuanPerKwh: readElectricityPrice(),
+      })
+      if (budgetCondition !== null) extraConditions.push(budgetCondition)
+      alerts.evaluate(snapshot, extraConditions)
     },
   })
 
@@ -433,11 +529,18 @@ export async function apply(ctx, config = {}) {
       }
       try {
         const result = monitor.resetStatistics()
+        processTracker.clear()
+        lastRawPersistAt = 0
         history.clear()
         alerts.reset(result.resetAt)
         if (domain !== null) {
           const minuteTable = domain.table('minutes')
           void minuteTable.deleteMany([...minuteTable.keys()]).catch(warnStorage)
+          const rawTable = domain.table('raw')
+          const rawKeys = [...rawTable.keys()]
+          if (rawKeys.length > 0) {
+            void rawTable.deleteMany(rawKeys).catch(warnStorage)
+          }
         }
         sendJson(response, 200, { ok: true, resetAt: result.resetAt })
       } catch (error) {

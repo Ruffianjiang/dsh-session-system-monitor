@@ -10,7 +10,7 @@ DSH.SO 的静态扫描器可能报告一条 Warning：
 
 ### 实际执行的命令
 
-- **Windows 性能采样**：`lib/monitor.js` 开头的 `WINDOWS_NETWORK_SCRIPT` 是固定脚本，调用 `Get-NetAdapterStatistics` 读取每块网卡的累计收发字节，调用 `Get-NetRoute` 读取默认接口，并通过 .NET `PerformanceCounter` 读取 `Memory` 的可用 / 缓存 / 提交指标、`LogicalDisk` 的每盘读写速度和 `Energy Meter` 的 CPU 封装能量 / 功率；它还用 .NET `Process.GetProcesses()` 读取进程名、PID、CPU 时间差值和工作集，生成 Top 3 进程。它通过 `spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })` 启动。`encoded` 只是这个固定脚本的 UTF-16LE/base64 编码形式，脚本原文就在同一文件中。
+- **Windows 性能采样**：`lib/monitor.js` 开头的 `WINDOWS_NETWORK_SCRIPT` 是固定脚本，调用 `Get-NetAdapterStatistics` 读取每块网卡的累计收发字节，调用 `Get-NetRoute` 读取默认接口，并通过 .NET `PerformanceCounter` 读取 `Memory` 的可用 / 缓存 / 提交指标、`LogicalDisk` 的每盘读写速度和 `Energy Meter` 的 CPU 封装能量 / 功率；它还用 .NET `Process.GetProcesses()` 读取进程名、PID、CPU 时间差值、工作集和 `StartTime`，生成 Top 3 进程。它通过 `spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })` 启动。`encoded` 只是这个固定脚本的 UTF-16LE/base64 编码形式，脚本原文就在同一文件中。
 - **GPU 累计能量**：同一固定 PowerShell 脚本用内嵌的固定 C# 代码（`Add-Type`）P/Invoke 本机 `nvml.dll` 的 `nvmlDeviceGetTotalEnergyConsumption`（只读），把各 GPU 自驱动加载以来的累计能量相加；不加载外部源码，不写系统。
 - **GPU 瞬时读数**：`execFile('nvidia-smi', ['--query-gpu=...', '--format=csv,noheader,nounits'])` 读取使用率、显存、温度、功耗与功耗上限。
 - **磁盘与显卡名称**：使用参数固定的 PowerShell/CIM 查询；没有 `nvidia-smi` 时用固定查询检测显卡名称。
@@ -21,7 +21,8 @@ DSH.SO 的静态扫描器可能报告一条 Warning：
 - 运行时依赖只有 `@deepseek-ai/schemastery`（配置 Schema）和 `zod`（本地历史 / 事件记录校验）；不使用远程脚本。
 - 所有采样只在本机进行；插件本身不向外发送数据。
 - 只有三个 HTTP 接口：`GET /system-monitor/snapshot`、`GET /system-monitor/history` 与 `POST /system-monitor/reset`；都要求已认证的 owner 会话，非 owner 返回 403。重置接口还需要固定的 `x-dsh-system-monitor: reset` 请求头，它只修改插件自己的累计基线、历史与活动事件，不写硬件计数器、不执行命令。
-- 阈值事件和分钟级紧凑样本写入 DSH 自己的本地存储域 `session_system_monitor`（通过 `ctx.storageDomain`）。样本保存时间、百分比、字节速率、功耗、能量等数值；事件还会保存证据：相关进程的名称 / PID / CPU / 内存、磁盘可用 / 总容量或 GPU 名称。不保存路径、命令行参数或窗口标题，也不发送到网络。原始 16 分钟历史只在 Host 内存中。
+- 阈值事件、分钟级紧凑样本和最近约 15 分钟的原始采样环写入 DSH 自己的本地存储域 `session_system_monitor`（通过 `ctx.storageDomain`）。样本保存时间、百分比、字节速率、功耗、能量等数值；事件还会保存证据：相关进程的名称 / PID / CPU / 内存、磁盘可用 / 总容量或 GPU 名称。原始环约每 30 秒写入一次。不保存路径、命令行参数或窗口标题，也不发送到网络。
+- 进程持续占用和电费预算都是基于同一批本地快照计算并写入同一个事件域的提醒规则：进程规则按 PID + 启动时间跟踪 Top 3，预算规则按当前电价和累计电量计算。它们不会关闭、暂停或修改任何进程，也不修改电价、预算或硬件计数器。
 - HUD、稍后提醒和右侧监控标签只读取同一份 owner-only 快照。稍后提醒保存在当前 origin 的浏览器 `localStorage`（`dsh.systemMonitor.snoozes.v1`），不写入 Host 存储；HUD 关闭状态和阈值来自 DSH 插件设置。HUD 点击仅注册并打开本地右侧栏标签，不打开外部 URL。
 - 写满预测和内存趋势是 Host 从分钟样本做的本地线性外推，不会上传或改动系统状态；样本不足时不产生预测。
 - Windows 采样辅助进程在插件停用时结束；启动超过 15 秒仍无输出，或首条数据后超过 6 秒没有新输出，会被看门狗终止并自动重启。GPU/网速子采样失败时会清空旧值并显示不可用。
@@ -32,6 +33,8 @@ DSH.SO 的静态扫描器可能报告一条 Warning：
 - [`index.js`](index.js)：owner 鉴权、快照 / 历史路由与带意图头的重置路由。
 - [`lib/history.js`](lib/history.js)：紧凑历史样本、滚动窗口阈值判断、事件状态与本地存储 Schema。
 - [`lib/forecast.js`](lib/forecast.js)：基于分钟历史的磁盘 / 内存趋势分析。
+- [`lib/process.js`](lib/process.js)：Top 3 进程的 PID + 启动时间持续占用跟踪。
+- [`lib/budget.js`](lib/budget.js)：累计电费预算条件。
 - [`test/monitor.test.mjs`](test/monitor.test.mjs)：覆盖路由鉴权、实时采样与清理。
 
 如果发现安全问题，请先通过 GitHub 仓库的私有渠道联系维护者；不要在公开 Issue 中粘贴凭据或敏感细节。

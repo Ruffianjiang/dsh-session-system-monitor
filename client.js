@@ -41,6 +41,8 @@ window.__ModuleLoader__.load({
     const GPU_POWER_WARN = 95
     const SETTINGS_DEFAULTS = Object.freeze({
       electricityPriceYuanPerKwh: DEFAULT_ELECTRICITY_PRICE,
+      electricityBudgetEnabled: false,
+      electricityBudgetYuan: 10,
       samplingIntervalSeconds: 2,
       alertCpuEnabled: true,
       cpuThresholdPercent: HIGH_CPU,
@@ -53,6 +55,10 @@ window.__ModuleLoader__.load({
       alertGpuEnabled: true,
       gpuThresholdPercent: HIGH_GPU,
       gpuDurationSeconds: 300,
+      alertProcessEnabled: true,
+      processCpuThresholdPercent: 25,
+      processMemoryThresholdPercent: 20,
+      processDurationSeconds: 300,
       showCpu: true,
       showMemory: true,
       showDisks: true,
@@ -113,6 +119,9 @@ window.__ModuleLoader__.load({
       alertGpu: 'GPU 持续高占用：{value}（阈值 {threshold}）',
       alertGpuTemp: 'GPU 温度偏高：{value}（阈值 {threshold}）',
       alertGpuPower: 'GPU 功耗接近上限：{value}（阈值 {threshold}）',
+      alertProcessCpu: '进程 {name} 持续占用 CPU：{value}（阈值 {threshold}）',
+      alertProcessMemory: '进程 {name} 持续占用内存：{value}（阈值 {threshold}）',
+      alertElectricityBudget: '估算电费达到预算的 {percent}%：{value} / 预算 {threshold}',
       eventMetaActive: '峰值 {peak} · 已持续 {duration}',
       eventMetaEnded: '峰值 {peak} · 结束于 {time}',
       trendRangeLabel: '趋势范围',
@@ -201,6 +210,7 @@ window.__ModuleLoader__.load({
       energyPriceLine: '电价 {value} / kWh',
       energyCostSinceBoot: '自开机估算电费 {value}',
       energyCostSinceReset: '自上次重置估算电费 {value}',
+      energyBudgetLine: '累计电费预算：{value} / {budget}（{percent}%）',
       powerTrendsTitle: '功耗 / 耗电趋势',
       powerTrendEnergy: '累计耗电',
       powerTrendTotal: '总功耗（CPU+GPU）',
@@ -208,7 +218,11 @@ window.__ModuleLoader__.load({
       powerTrendGpu: 'GPU 实时功耗',
       settingsNav: '系统监控',
       settingsTitle: '系统监控设置',
-      settingsDescription: '采样、提醒阈值、HUD、显示指标与电价；设置保存在本机。',
+      settingsDescription: '按分组修改电价、采样、提醒、预算、HUD 与显示指标；设置保存在本机。',
+      settingsGroupBasic: '电价与采样',
+      settingsGroupAlerts: '提醒规则',
+      settingsGroupBudget: '电费预算',
+      settingsGroupDisplay: '显示与 HUD',
       settingsPriceLabel: '电价（元 / kWh）',
       settingsPriceUnit: '元 / kWh',
       settingsDefaultHint: '电价只用于把 CPU+GPU 累计耗电换算成费用；不代表整机墙插费用。默认 0.50 元/kWh。',
@@ -216,7 +230,7 @@ window.__ModuleLoader__.load({
       settingsLoading: '正在读取设置…',
       settingsUnavailable: '当前部署未提供可编辑的插件设置。',
       settingsReadOnly: '当前配置文件为只读，无法保存。',
-      settingsInvalid: '请检查数值：阈值 1–100，持续 30–900 秒，采样 1–60 秒，电价 0–100 元/kWh。',
+      settingsInvalid: '请检查数值：阈值 1–100，持续 30–900 秒，采样 1–60 秒，电价 0–100 元/kWh，预算 0–100000 元。',
       settingsSave: '保存设置',
       settingsSaving: '保存中…',
       settingsSaved: '已保存',
@@ -230,6 +244,10 @@ window.__ModuleLoader__.load({
       settingsAlertMemory: '内存压力',
       settingsAlertDisk: '磁盘空间不足',
       settingsAlertGpu: 'GPU 持续高占用',
+      settingsAlertProcess: '长时间占用进程',
+      settingsProcessHint: '同一进程（PID + 启动时间）持续留在 Top 3 且平均值超过阈值时提醒。CPU 以全部逻辑核心为 100%；内存以物理内存为 100%。只在 Windows 上采集进程。',
+      settingsProcessCpuLabel: 'CPU 阈值（%）',
+      settingsProcessMemoryLabel: '内存阈值（%）',
       settingsAlertEnabled: '启用',
       settingsThresholdLabel: '阈值（%）',
       settingsDurationLabel: '持续（秒）',
@@ -237,6 +255,9 @@ window.__ModuleLoader__.load({
       settingsDisplayHint: '只影响监控面板与 HUD 的显示，不会停止采样、历史或提醒。',
       settingsShowProcesses: 'Top 进程',
       settingsShowEnergy: '能耗 / 电费',
+      settingsBudgetEnabled: '启用累计电费预算提醒',
+      settingsBudgetLabel: '预算（元）',
+      settingsBudgetHint: '按当前显示的累计口径计算（自上次重置；未重置则自开机）：达到 80% 为注意，100% 为风险，低于 75% 后结束。它不是自然月账单；重置统计会重新开始这个预算口径。',
       settingsHudTitle: 'HUD 徽标',
       settingsHudHint: '在会话顶栏或侧栏底部显示活动事件；默认只在注意或风险时出现，点击打开右侧系统监控。',
       settingsHudTopbar: '会话顶栏',
@@ -298,6 +319,9 @@ window.__ModuleLoader__.load({
       alertGpu: 'GPU sustained high usage: {value} (threshold {threshold})',
       alertGpuTemp: 'GPU temperature is high: {value} (threshold {threshold})',
       alertGpuPower: 'GPU power is near its limit: {value} (threshold {threshold})',
+      alertProcessCpu: 'Process {name} sustained CPU use: {value} (threshold {threshold})',
+      alertProcessMemory: 'Process {name} sustained memory use: {value} (threshold {threshold})',
+      alertElectricityBudget: 'Estimated electricity cost reached {percent}% of budget: {value} / {threshold}',
       eventMetaActive: 'Peak {peak} · active for {duration}',
       eventMetaEnded: 'Peak {peak} · ended at {time}',
       trendRangeLabel: 'Trend range',
@@ -386,6 +410,7 @@ window.__ModuleLoader__.load({
       energyPriceLine: 'Electricity price {value} / kWh',
       energyCostSinceBoot: 'Estimated cost since boot {value}',
       energyCostSinceReset: 'Estimated cost since reset {value}',
+      energyBudgetLine: 'Cumulative electricity budget: {value} / {budget} ({percent}%)',
       powerTrendsTitle: 'Power / energy trends',
       powerTrendEnergy: 'Cumulative energy',
       powerTrendTotal: 'Total power (CPU+GPU)',
@@ -393,7 +418,11 @@ window.__ModuleLoader__.load({
       powerTrendGpu: 'GPU power',
       settingsNav: 'System monitor',
       settingsTitle: 'System monitor settings',
-      settingsDescription: 'Sampling, alert thresholds, HUD, visible metrics, and electricity price; settings are saved locally.',
+      settingsDescription: 'Grouped settings for price, sampling, alerts, budget, HUD, and visible metrics; saved locally.',
+      settingsGroupBasic: 'Price & sampling',
+      settingsGroupAlerts: 'Alert rules',
+      settingsGroupBudget: 'Electricity budget',
+      settingsGroupDisplay: 'Display & HUD',
       settingsPriceLabel: 'Electricity price (CNY / kWh)',
       settingsPriceUnit: 'CNY / kWh',
       settingsDefaultHint: 'The price only turns combined CPU+GPU energy into an estimated cost, not whole-machine wall power. Default 0.50 CNY/kWh.',
@@ -401,7 +430,7 @@ window.__ModuleLoader__.load({
       settingsLoading: 'Loading settings…',
       settingsUnavailable: 'This deployment does not provide editable plugin settings.',
       settingsReadOnly: 'This configuration document is read-only.',
-      settingsInvalid: 'Check the numbers: threshold 1–100, duration 30–900s, sampling 1–60s, price 0–100 CNY/kWh.',
+      settingsInvalid: 'Check the numbers: threshold 1–100, duration 30–900s, sampling 1–60s, price 0–100 CNY/kWh, budget 0–100000 CNY.',
       settingsSave: 'Save settings',
       settingsSaving: 'Saving…',
       settingsSaved: 'Saved',
@@ -415,6 +444,10 @@ window.__ModuleLoader__.load({
       settingsAlertMemory: 'Memory pressure',
       settingsAlertDisk: 'Low disk space',
       settingsAlertGpu: 'Sustained GPU usage',
+      settingsAlertProcess: 'Long-running process use',
+      settingsProcessHint: 'Alerts when the same process (PID + start time) stays in Top 3 and its average exceeds a threshold. CPU is relative to all logical cores; memory is relative to physical memory. Process sampling is Windows-only.',
+      settingsProcessCpuLabel: 'CPU threshold (%)',
+      settingsProcessMemoryLabel: 'Memory threshold (%)',
       settingsAlertEnabled: 'Enable',
       settingsThresholdLabel: 'Threshold (%)',
       settingsDurationLabel: 'Duration (s)',
@@ -422,6 +455,9 @@ window.__ModuleLoader__.load({
       settingsDisplayHint: 'Only affects what the monitor panel and HUD display; sampling, history, and alerts continue.',
       settingsShowProcesses: 'Top processes',
       settingsShowEnergy: 'Energy / cost',
+      settingsBudgetEnabled: 'Enable cumulative electricity budget alerts',
+      settingsBudgetLabel: 'Budget (CNY)',
+      settingsBudgetHint: 'Applies to the cumulative cost currently shown (since reset, or since boot before any reset): 80% warns, 100% is critical, and it ends below 75%. This is not a calendar-month bill; Reset stats restarts this budget basis.',
       settingsHudTitle: 'HUD badges',
       settingsHudHint: 'Show active alerts in the conversation header or at the sidebar foot. Shown only for warning or critical alerts; click to open System monitor on the right.',
       settingsHudTopbar: 'Conversation header',
@@ -1008,7 +1044,7 @@ window.__ModuleLoader__.load({
 .dsh-sysmonSettings {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   box-sizing: border-box;
   max-width: 560px;
   padding: 2px 2px 12px;
@@ -1084,6 +1120,49 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   font-weight: 600;
   line-height: 20px;
+}
+.dsh-sysmonSettings__group {
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-sysmonSettings__groupSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  list-style: none;
+}
+.dsh-sysmonSettings__groupSummary::-webkit-details-marker {
+  display: none;
+}
+.dsh-sysmonSettings__groupSummary::before {
+  content: '▸';
+  flex: none;
+  width: 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 10px;
+  line-height: 1;
+}
+.dsh-sysmonSettings__group[open] > .dsh-sysmonSettings__groupSummary::before {
+  content: '▾';
+}
+.dsh-sysmonSettings__groupSummary:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
+}
+.dsh-sysmonSettings__groupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 2px 2px;
+}
+.dsh-sysmonSettings__groupBody > .dsh-sysmonSettings__section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 .dsh-sysmonSettings__rule {
   display: flex;
@@ -1318,6 +1397,7 @@ window.__ModuleLoader__.load({
       if (event.ruleId === 'gpuTemp') {
         return value => `${trimFixed(value, 1)}°C`
       }
+      if (event.ruleId === 'electricityBudget') return formatYuan
       return formatPercent
     }
 
@@ -1331,6 +1411,22 @@ window.__ModuleLoader__.load({
       if (event.ruleId === 'gpu') return t('alertGpu', { value, threshold })
       if (event.ruleId === 'gpuTemp') return t('alertGpuTemp', { value, threshold })
       if (event.ruleId === 'gpuPower') return t('alertGpuPower', { value, threshold })
+      if (event.ruleId === 'processCpu' || event.ruleId === 'processMemory') {
+        const name = typeof event.evidence?.processName === 'string' && event.evidence.processName
+          ? event.evidence.processName
+          : (event.scope || '—')
+        return t(event.ruleId === 'processCpu' ? 'alertProcessCpu' : 'alertProcessMemory', {
+          name,
+          value,
+          threshold,
+        })
+      }
+      if (event.ruleId === 'electricityBudget') {
+        const percent = isFiniteNumber(event.lastValue) && isFiniteNumber(event.threshold) && event.threshold > 0
+          ? Math.round((event.lastValue / event.threshold) * 100)
+          : '—'
+        return t('alertElectricityBudget', { percent, value, threshold })
+      }
       return event.ruleId
     }
 
@@ -2190,6 +2286,9 @@ window.__ModuleLoader__.load({
         ? (energySinceResetWh / 1000) * electricityPrice
         : null
       const energyCost = energyCostSinceReset ?? energyCostSinceBoot
+      const budgetPreferences = preferences.budget ?? {}
+      const budgetEnabled = budgetPreferences.enabled === true
+      const budgetYuan = finiteNumberOrNull(budgetPreferences.limitYuan)
       const energyMonitoringStartedAt = finiteNumberOrNull(energy.monitorStartedAt)
       const energyObservedMs = finiteNumberOrNull(energy.observedMs)
       const energyCpuBootAt = finiteNumberOrNull(energy.cpuBootAt)
@@ -2651,6 +2750,13 @@ window.__ModuleLoader__.load({
             }))
           }
         }
+        if (budgetEnabled && budgetYuan !== null && budgetYuan > 0 && energyCost !== null) {
+          energyDetails.push(t('energyBudgetLine', {
+            value: formatCost(energyCost),
+            budget: formatYuan(budgetYuan),
+            percent: Math.round((energyCost / budgetYuan) * 100),
+          }))
+        }
         if (energyGpuSupported
           && isFiniteNumber(energy.gpuTotalDevices)
           && isFiniteNumber(energy.gpuSupportedDevices)
@@ -2805,6 +2911,8 @@ window.__ModuleLoader__.load({
       )
       return {
         electricityPriceYuanPerKwh: text('electricityPriceYuanPerKwh'),
+        electricityBudgetEnabled: bool('electricityBudgetEnabled'),
+        electricityBudgetYuan: text('electricityBudgetYuan'),
         samplingIntervalSeconds: text('samplingIntervalSeconds'),
         alertCpuEnabled: bool('alertCpuEnabled'),
         cpuThresholdPercent: text('cpuThresholdPercent'),
@@ -2817,6 +2925,10 @@ window.__ModuleLoader__.load({
         alertGpuEnabled: bool('alertGpuEnabled'),
         gpuThresholdPercent: text('gpuThresholdPercent'),
         gpuDurationSeconds: text('gpuDurationSeconds'),
+        alertProcessEnabled: bool('alertProcessEnabled'),
+        processCpuThresholdPercent: text('processCpuThresholdPercent'),
+        processMemoryThresholdPercent: text('processMemoryThresholdPercent'),
+        processDurationSeconds: text('processDurationSeconds'),
         showCpu: bool('showCpu'),
         showMemory: bool('showMemory'),
         showDisks: bool('showDisks'),
@@ -2839,11 +2951,19 @@ window.__ModuleLoader__.load({
       const diskThreshold = parseBoundedNumber(draft.diskThresholdPercent, 1, 100, 1)
       const gpuThreshold = parseBoundedNumber(draft.gpuThresholdPercent, 1, 100, 1)
       const gpuDuration = parseBoundedNumber(draft.gpuDurationSeconds, 30, 900)
+      const processCpuThreshold = parseBoundedNumber(draft.processCpuThresholdPercent, 1, 100, 1)
+      const processMemoryThreshold = parseBoundedNumber(draft.processMemoryThresholdPercent, 1, 100, 1)
+      const processDuration = parseBoundedNumber(draft.processDurationSeconds, 30, 900)
+      const budget = parseBoundedNumber(draft.electricityBudgetYuan, 0, 100000, 2)
       if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
         || memoryThreshold === null || memoryDuration === null || diskThreshold === null
-        || gpuThreshold === null || gpuDuration === null) return null
+        || gpuThreshold === null || gpuDuration === null
+        || processCpuThreshold === null || processMemoryThreshold === null
+        || processDuration === null || budget === null) return null
       return {
         electricityPriceYuanPerKwh: price,
+        electricityBudgetEnabled: draft.electricityBudgetEnabled === true,
+        electricityBudgetYuan: budget,
         samplingIntervalSeconds: sampling,
         alertCpuEnabled: draft.alertCpuEnabled === true,
         cpuThresholdPercent: cpuThreshold,
@@ -2856,6 +2976,10 @@ window.__ModuleLoader__.load({
         alertGpuEnabled: draft.alertGpuEnabled === true,
         gpuThresholdPercent: gpuThreshold,
         gpuDurationSeconds: gpuDuration,
+        alertProcessEnabled: draft.alertProcessEnabled === true,
+        processCpuThresholdPercent: processCpuThreshold,
+        processMemoryThresholdPercent: processMemoryThreshold,
+        processDurationSeconds: processDuration,
         showCpu: draft.showCpu === true,
         showMemory: draft.showMemory === true,
         showDisks: draft.showDisks === true,
@@ -2874,6 +2998,12 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(() => settingsDraftFromSnapshot(initialSnapshot))
       const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState(null)
+      const [openGroups, setOpenGroups] = React.useState({
+        basic: true,
+        alerts: false,
+        budget: false,
+        display: false,
+      })
 
       React.useEffect(() => {
         const sync = () => setSnapshot(configForm.getSnapshot())
@@ -3019,6 +3149,19 @@ window.__ModuleLoader__.load({
         ? [...SAMPLING_INTERVALS, samplingValue].sort((left, right) => left - right)
         : SAMPLING_INTERVALS
 
+      const settingsGroup = (key, title, children) => h('details', {
+        key,
+        className: 'dsh-sysmonSettings__group',
+        'data-settings-group': key,
+        open: openGroups[key] === true,
+        onToggle: event => {
+          const open = event.currentTarget.open === true
+          setOpenGroups(previous => previous[key] === open ? previous : { ...previous, [key]: open })
+        },
+      },
+      h('summary', { className: 'dsh-sysmonSettings__groupSummary' }, title),
+      h('div', { className: 'dsh-sysmonSettings__groupBody' }, children))
+
       return h(React.Fragment, null,
         h('style', null, STYLE),
         h('div', {
@@ -3030,45 +3173,45 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dsh-sysmonSettings__heading' }, t('settingsTitle')),
         h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDescription')),
 
-        h('label', { className: 'dsh-sysmonSettings__field' },
-          h('span', { className: 'dsh-sysmonSettings__label' }, t('settingsPriceLabel')),
-          h('span', { className: 'dsh-sysmonSettings__row' },
-            h('input', {
-              type: 'number',
-              min: 0,
-              max: MAX_ELECTRICITY_PRICE,
-              step: 0.01,
-              inputMode: 'decimal',
-              className: 'dsh-sysmonSettings__input',
-              'data-field': SETTINGS_FIELD,
-              'aria-invalid': notice?.kind === 'error' ? 'true' : undefined,
-              value: draft.electricityPriceYuanPerKwh,
-              disabled: saving || !writable,
-              onChange: event => updateDraft('electricityPriceYuanPerKwh', event.target.value),
-            }),
-            h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsPriceUnit')))),
-        h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsCurrent', {
-          value: `${formatYuan(serverPrice)} / kWh`,
-        })),
-        h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDefaultHint')),
+        settingsGroup('basic', t('settingsGroupBasic'), [
+          h('label', { key: 'price', className: 'dsh-sysmonSettings__field' },
+            h('span', { className: 'dsh-sysmonSettings__label' }, t('settingsPriceLabel')),
+            h('span', { className: 'dsh-sysmonSettings__row' },
+              h('input', {
+                type: 'number',
+                min: 0,
+                max: MAX_ELECTRICITY_PRICE,
+                step: 0.01,
+                inputMode: 'decimal',
+                className: 'dsh-sysmonSettings__input',
+                'data-field': SETTINGS_FIELD,
+                'aria-invalid': notice?.kind === 'error' ? 'true' : undefined,
+                value: draft.electricityPriceYuanPerKwh,
+                disabled: saving || !writable,
+                onChange: event => updateDraft('electricityPriceYuanPerKwh', event.target.value),
+              }),
+              h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsPriceUnit')))),
+          h('p', { key: 'current', className: 'dsh-sysmonSettings__hint' }, t('settingsCurrent', {
+            value: `${formatYuan(serverPrice)} / kWh`,
+          })),
+          h('p', { key: 'priceHint', className: 'dsh-sysmonSettings__hint' }, t('settingsDefaultHint')),
+          h('div', { key: 'sampling', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsSamplingLabel')),
+            h('div', { className: 'dsh-sysmonSettings__row' },
+              h('select', {
+                className: 'dsh-sysmonSettings__input dsh-sysmonSettings__select',
+                'data-field': 'samplingIntervalSeconds',
+                'aria-label': t('settingsSamplingLabel'),
+                value: draft.samplingIntervalSeconds,
+                disabled: saving || !writable,
+                onChange: event => updateDraft('samplingIntervalSeconds', event.target.value),
+              }, samplingOptions.map(seconds => h('option', { key: seconds, value: String(seconds) }, `${seconds} ${t('settingsSamplingUnit')}`))),
+              h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsSamplingUnit'))),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsSamplingHint'))),
+        ]),
 
-        h('div', { className: 'dsh-sysmonSettings__section' },
-          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsSamplingLabel')),
-          h('div', { className: 'dsh-sysmonSettings__row' },
-            h('select', {
-              className: 'dsh-sysmonSettings__input dsh-sysmonSettings__select',
-              'data-field': 'samplingIntervalSeconds',
-              'aria-label': t('settingsSamplingLabel'),
-              value: draft.samplingIntervalSeconds,
-              disabled: saving || !writable,
-              onChange: event => updateDraft('samplingIntervalSeconds', event.target.value),
-            }, samplingOptions.map(seconds => h('option', { key: seconds, value: String(seconds) }, `${seconds} ${t('settingsSamplingUnit')}`))),
-            h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsSamplingUnit'))),
-          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsSamplingHint'))),
-
-        h('div', { className: 'dsh-sysmonSettings__section' },
-          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsAlertsTitle')),
-          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsAlertsHint')),
+        settingsGroup('alerts', t('settingsGroupAlerts'), [
+          h('p', { key: 'alertsHint', className: 'dsh-sysmonSettings__hint' }, t('settingsAlertsHint')),
           [
             {
               key: 'cpu',
@@ -3098,30 +3241,83 @@ window.__ModuleLoader__.load({
               thresholdField: 'gpuThresholdPercent',
               durationField: 'gpuDurationSeconds',
             },
-          ].map(alertRule)),
+          ].map(alertRule),
+          h('p', { key: 'processHint', className: 'dsh-sysmonSettings__hint' }, t('settingsProcessHint')),
+          h('div', { key: 'process', className: 'dsh-sysmonSettings__rule' },
+            h('label', { className: 'dsh-sysmonSettings__check' },
+              h('input', {
+                type: 'checkbox',
+                'data-field': 'alertProcessEnabled',
+                checked: draft.alertProcessEnabled === true,
+                disabled: saving || !writable,
+                onChange: event => updateDraft('alertProcessEnabled', event.target.checked),
+              }),
+              h('span', { className: 'dsh-sysmonSettings__ruleName' }, t('settingsAlertProcess'))),
+            h('div', { className: 'dsh-sysmonSettings__ruleFields' },
+              numberField(
+                'processCpuThresholdPercent',
+                t('settingsProcessCpuLabel'),
+                `${t('settingsAlertProcess')} ${t('settingsProcessCpuLabel')}`,
+                1,
+                100,
+                1,
+              ),
+              numberField(
+                'processMemoryThresholdPercent',
+                t('settingsProcessMemoryLabel'),
+                `${t('settingsAlertProcess')} ${t('settingsProcessMemoryLabel')}`,
+                1,
+                100,
+                1,
+              ),
+              numberField(
+                'processDurationSeconds',
+                t('settingsDurationLabel'),
+                `${t('settingsAlertProcess')} ${t('settingsDurationLabel')}`,
+                30,
+                900,
+                1,
+              ))),
+        ]),
 
-        h('div', { className: 'dsh-sysmonSettings__section' },
-          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsDisplayTitle')),
-          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDisplayHint')),
-          h('div', { className: 'dsh-sysmonSettings__checks' },
-            [
-              ['showCpu', 'cpu'],
-              ['showMemory', 'memory'],
-              ['showDisks', 'disk'],
-              ['showGpu', 'gpu'],
-              ['showNetwork', 'network'],
-              ['showProcesses', 'settingsShowProcesses'],
-              ['showEnergy', 'settingsShowEnergy'],
-            ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+        settingsGroup('budget', t('settingsGroupBudget'), [
+          h('p', { key: 'budgetHint', className: 'dsh-sysmonSettings__hint' }, t('settingsBudgetHint')),
+          h('div', { key: 'budgetEnabled', className: 'dsh-sysmonSettings__checks' },
+            displayToggle('electricityBudgetEnabled', 'settingsBudgetEnabled')),
+          h('div', { key: 'budgetField' },
+            numberField(
+              'electricityBudgetYuan',
+              t('settingsBudgetLabel'),
+              t('settingsBudgetLabel'),
+              0,
+              100000,
+              0.01,
+            )),
+        ]),
 
-        h('div', { className: 'dsh-sysmonSettings__section' },
-          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsHudTitle')),
-          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsHudHint')),
-          h('div', { className: 'dsh-sysmonSettings__checks' },
-            [
-              ['hudTopbarEnabled', 'settingsHudTopbar'],
-              ['hudSidebarEnabled', 'settingsHudSidebar'],
-            ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+        settingsGroup('display', t('settingsGroupDisplay'), [
+          h('div', { key: 'displayMetrics', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsDisplayTitle')),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDisplayHint')),
+            h('div', { className: 'dsh-sysmonSettings__checks' },
+              [
+                ['showCpu', 'cpu'],
+                ['showMemory', 'memory'],
+                ['showDisks', 'disk'],
+                ['showGpu', 'gpu'],
+                ['showNetwork', 'network'],
+                ['showProcesses', 'settingsShowProcesses'],
+                ['showEnergy', 'settingsShowEnergy'],
+              ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+          h('div', { key: 'hudOptions', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsHudTitle')),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsHudHint')),
+            h('div', { className: 'dsh-sysmonSettings__checks' },
+              [
+                ['hudTopbarEnabled', 'settingsHudTopbar'],
+                ['hudSidebarEnabled', 'settingsHudSidebar'],
+              ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+        ]),
 
         h('div', { className: 'dsh-sysmonSettings__row' },
           h('button', {
