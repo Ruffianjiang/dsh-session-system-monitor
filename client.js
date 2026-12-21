@@ -24,6 +24,11 @@ window.__ModuleLoader__.load({
     ]
     const DEFAULT_TREND_RANGE = '60s'
     const EVENT_HISTORY_LIMIT = 20
+    const SNOOZE_STORAGE_KEY = 'dsh.systemMonitor.snoozes.v1'
+    const SNOOZE_SHORT_MS = 15 * 60_000
+    const SNOOZE_LONG_MS = 60 * 60_000
+    const HUD_TAB_KIND = 'system-monitor-hud'
+    const HUD_TAB_ID = 'dsh-session-system-monitor/monitor'
     const STREAK_WINDOW_MS = 10 * 60_000
     const HISTORY_GAP_MS = 6000
     const HISTORY_LIMIT = 360
@@ -55,6 +60,8 @@ window.__ModuleLoader__.load({
       showNetwork: true,
       showProcesses: true,
       showEnergy: true,
+      hudTopbarEnabled: true,
+      hudSidebarEnabled: true,
     })
     const SAMPLING_INTERVALS = [2, 5, 10, 30]
 
@@ -139,6 +146,25 @@ window.__ModuleLoader__.load({
       gpuTempHigh: '{name} 温度偏高（{temp}°C）',
       gpuPowerHigh: '{name} 功耗接近或达到上限（{draw} W / {limit} W）',
       statusMoreAlerts: '另有 {count} 项告警',
+      hudAria: '系统监控：{text}。点击打开',
+      snoozeLabel: '稍后提醒',
+      snooze15m: '15 分钟',
+      snooze1h: '1 小时',
+      snoozeClear: '恢复提醒',
+      snoozed: '已静音',
+      snoozedUntil: '已静音至 {time}',
+      alertEvidenceProcess: '相关进程：{name}（PID {pid}） · CPU {cpu} · 内存 {memory}',
+      alertEvidenceDisk: '磁盘可用 {free} / {total}',
+      alertEvidenceGpu: 'GPU：{name}',
+      diskForecastCollecting: '写满预测：样本不足（至少需要 10 分钟）',
+      diskForecastStable: '写满预测：可用空间没有下降',
+      diskForecastEta: '写满预测：约 {eta} 后写满',
+      diskForecastOverWeek: '写满预测：7 天以上',
+      memoryTrendCollecting: '内存压力趋势：样本不足（至少需要 10 分钟）',
+      memoryTrendStable: '内存压力趋势：平稳',
+      memoryTrendChange: '内存压力趋势：{value}/小时',
+      memoryTrendEta: '按当前趋势，约 {eta} 后达到压力阈值 {threshold}',
+      forecastLowConfidence: '低置信度',
       perCoreUnavailable: '每核占用暂不可用',
       memoryExtendedUnavailable: '缓存 / 提交量暂不可用',
       diskIoUnavailable: '读写速度暂不可用',
@@ -182,7 +208,7 @@ window.__ModuleLoader__.load({
       powerTrendGpu: 'GPU 实时功耗',
       settingsNav: '系统监控',
       settingsTitle: '系统监控设置',
-      settingsDescription: '采样、提醒阈值、显示指标与电价；设置保存在本机。',
+      settingsDescription: '采样、提醒阈值、HUD、显示指标与电价；设置保存在本机。',
       settingsPriceLabel: '电价（元 / kWh）',
       settingsPriceUnit: '元 / kWh',
       settingsDefaultHint: '电价只用于把 CPU+GPU 累计耗电换算成费用；不代表整机墙插费用。默认 0.50 元/kWh。',
@@ -211,6 +237,10 @@ window.__ModuleLoader__.load({
       settingsDisplayHint: '只影响监控面板与 HUD 的显示，不会停止采样、历史或提醒。',
       settingsShowProcesses: 'Top 进程',
       settingsShowEnergy: '能耗 / 电费',
+      settingsHudTitle: 'HUD 徽标',
+      settingsHudHint: '在会话顶栏或侧栏底部显示活动事件；默认只在注意或风险时出现，点击打开右侧系统监控。',
+      settingsHudTopbar: '会话顶栏',
+      settingsHudSidebar: '侧栏底部',
       settingsRestoreDefaults: '恢复默认值',
       settingsDefaultsRestored: '已恢复默认值',
       reset: '重置统计',
@@ -301,6 +331,25 @@ window.__ModuleLoader__.load({
       gpuTempHigh: '{name} temperature high ({temp}°C)',
       gpuPowerHigh: '{name} power near or at limit ({draw} W / {limit} W)',
       statusMoreAlerts: '{count} more',
+      hudAria: 'System monitor: {text}. Open monitor',
+      snoozeLabel: 'Notify later',
+      snooze15m: '15 min',
+      snooze1h: '1 hour',
+      snoozeClear: 'Resume alerts',
+      snoozed: 'Muted',
+      snoozedUntil: 'Muted until {time}',
+      alertEvidenceProcess: 'Related process: {name} (PID {pid}) · CPU {cpu} · memory {memory}',
+      alertEvidenceDisk: 'Disk free {free} / {total}',
+      alertEvidenceGpu: 'GPU: {name}',
+      diskForecastCollecting: 'Fill forecast: not enough samples (needs at least 10 minutes)',
+      diskForecastStable: 'Fill forecast: free space is not shrinking',
+      diskForecastEta: 'Fill forecast: full in about {eta}',
+      diskForecastOverWeek: 'Fill forecast: more than 7 days',
+      memoryTrendCollecting: 'Memory pressure trend: not enough samples (needs at least 10 minutes)',
+      memoryTrendStable: 'Memory pressure trend: stable',
+      memoryTrendChange: 'Memory pressure trend: {value}/h',
+      memoryTrendEta: 'At this trend, about {eta} to the {threshold} pressure threshold',
+      forecastLowConfidence: 'low confidence',
       perCoreUnavailable: 'Per-core usage unavailable',
       memoryExtendedUnavailable: 'Cache / commit details unavailable',
       diskIoUnavailable: 'Read / write speed unavailable',
@@ -344,7 +393,7 @@ window.__ModuleLoader__.load({
       powerTrendGpu: 'GPU power',
       settingsNav: 'System monitor',
       settingsTitle: 'System monitor settings',
-      settingsDescription: 'Sampling, alert thresholds, visible metrics, and electricity price; settings are saved locally.',
+      settingsDescription: 'Sampling, alert thresholds, HUD, visible metrics, and electricity price; settings are saved locally.',
       settingsPriceLabel: 'Electricity price (CNY / kWh)',
       settingsPriceUnit: 'CNY / kWh',
       settingsDefaultHint: 'The price only turns combined CPU+GPU energy into an estimated cost, not whole-machine wall power. Default 0.50 CNY/kWh.',
@@ -373,6 +422,10 @@ window.__ModuleLoader__.load({
       settingsDisplayHint: 'Only affects what the monitor panel and HUD display; sampling, history, and alerts continue.',
       settingsShowProcesses: 'Top processes',
       settingsShowEnergy: 'Energy / cost',
+      settingsHudTitle: 'HUD badges',
+      settingsHudHint: 'Show active alerts in the conversation header or at the sidebar foot. Shown only for warning or critical alerts; click to open System monitor on the right.',
+      settingsHudTopbar: 'Conversation header',
+      settingsHudSidebar: 'Sidebar footer',
       settingsRestoreDefaults: 'Restore defaults',
       settingsDefaultsRestored: 'Defaults restored',
       reset: 'Reset stats',
@@ -517,6 +570,48 @@ window.__ModuleLoader__.load({
   line-height: 16px;
   overflow-wrap: anywhere;
 }
+.dsh-sysmon__alertEvidence {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.dsh-sysmon__alertActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  margin-top: 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-sysmon__alertActionLabel,
+.dsh-sysmon__alertMuted {
+  margin-right: 2px;
+}
+.dsh-sysmon__alertAction {
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-sysmon__alertAction:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-sysmon__alertAction:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmon__alert--muted {
+  opacity: .72;
+}
 .dsh-sysmon__events {
   display: flex;
   flex-direction: column;
@@ -560,6 +655,56 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon__summary--error .dsh-sysmon__dot {
   background: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__hud {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  min-width: 24px;
+  height: 24px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-state-warn-primary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-sysmon__hud--error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__hud:hover {
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-sysmon__hud:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmon__hudDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.dsh-sysmon__hud--sidebar {
+  width: 100%;
+  height: 32px;
+  justify-content: flex-start;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm);
+}
+.dsh-sysmon__hud--sidebar.dsh-sysmon__hud--rail {
+  width: 32px;
+  justify-content: center;
+  padding: 0;
 }
 .dsh-sysmon__metric {
   display: flex;
@@ -1201,6 +1346,130 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function alertEvidenceLine(event, t) {
+      const evidence = event && typeof event.evidence === 'object' ? event.evidence : null
+      if (evidence === null) return null
+      if (typeof evidence.processName === 'string' && evidence.processName) {
+        return t('alertEvidenceProcess', {
+          name: evidence.processName,
+          pid: isFiniteNumber(evidence.processPid) ? evidence.processPid : '—',
+          cpu: formatProcessCpu(evidence.processCpuPercent),
+          memory: formatBytes(evidence.processMemoryBytes),
+        })
+      }
+      if (isFiniteNumber(evidence.freeBytes)) {
+        return t('alertEvidenceDisk', {
+          free: formatBytes(evidence.freeBytes),
+          total: isFiniteNumber(evidence.totalBytes) ? formatBytes(evidence.totalBytes) : '—',
+        })
+      }
+      if (typeof evidence.gpuName === 'string' && evidence.gpuName) {
+        return t('alertEvidenceGpu', { name: evidence.gpuName })
+      }
+      return null
+    }
+
+    function readStoredSnoozes() {
+      try {
+        const storage = globalThis.localStorage
+        if (storage === undefined || typeof storage.getItem !== 'function') return {}
+        const raw = storage.getItem(SNOOZE_STORAGE_KEY)
+        if (!raw) return {}
+        const parsed = JSON.parse(raw)
+        const now = Date.now()
+        const result = {}
+        if (parsed && typeof parsed === 'object') {
+          for (const [key, until] of Object.entries(parsed)) {
+            if (typeof key === 'string' && key && isFiniteNumber(until) && until > now) result[key] = until
+          }
+        }
+        return result
+      } catch {
+        return {}
+      }
+    }
+
+    function writeStoredSnoozes(snoozes) {
+      try {
+        const storage = globalThis.localStorage
+        if (storage === undefined || typeof storage.setItem !== 'function') return
+        const compact = {}
+        for (const [key, until] of Object.entries(snoozes ?? {})) {
+          if (isFiniteNumber(until)) compact[key] = until
+        }
+        storage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(compact))
+      } catch {
+        // Storage may be unavailable in embedded contexts; snoozes stay in memory.
+      }
+    }
+
+    function alertSnoozeKey(event) {
+      return typeof event?.conditionKey === 'string' && event.conditionKey
+        ? event.conditionKey
+        : String(event?.ruleId ?? '')
+    }
+
+    function alertSnoozeUntil(snoozes, event) {
+      const until = snoozes?.[alertSnoozeKey(event)]
+      return isFiniteNumber(until) ? until : 0
+    }
+
+    function alertSummaryText(critical, warning, t) {
+      if (critical > 0) {
+        return warning > 0
+          ? t('statusActiveMixed', { critical, warning })
+          : t('statusActiveCritical', { count: critical })
+      }
+      return t('statusActiveWarning', { count: warning })
+    }
+
+    function hudSummary(activeAlerts, snoozes, t, now = Date.now()) {
+      const visible = activeAlerts.filter(event => alertSnoozeUntil(snoozes, event) <= now)
+      if (visible.length === 0) return null
+      const critical = visible.filter(event => event.severity === 'critical').length
+      const warning = visible.length - critical
+      return {
+        tone: critical > 0 ? 'error' : 'warn',
+        critical,
+        warning,
+        total: visible.length,
+        text: alertSummaryText(critical, warning, t),
+      }
+    }
+
+    function forecastConfidenceSuffix(forecast, t) {
+      return forecast?.confidence === 'low' ? ` · ${t('forecastLowConfidence')}` : ''
+    }
+
+    function diskForecastLine(forecast, t) {
+      if (!forecast || typeof forecast !== 'object') return null
+      if (forecast.state === 'collecting') return t('diskForecastCollecting')
+      if (forecast.state === 'stable') return t('diskForecastStable')
+      if (forecast.state !== 'forecast') return null
+      let text
+      if (forecast.beyondHorizon === true) text = t('diskForecastOverWeek')
+      else if (isFiniteNumber(forecast.etaMs)) {
+        text = t('diskForecastEta', { eta: formatDuration(Math.max(0, forecast.etaMs), t) })
+      } else return null
+      return text + forecastConfidenceSuffix(forecast, t)
+    }
+
+    function memoryTrendLine(forecast, t) {
+      if (!forecast || typeof forecast !== 'object') return null
+      if (forecast.state === 'collecting') return t('memoryTrendCollecting')
+      if (forecast.state === 'stable') return t('memoryTrendStable')
+      if (!isFiniteNumber(forecast.slopePercentPerHour)) return null
+      const value = `${forecast.slopePercentPerHour > 0 ? '+' : '-'}${trimFixed(Math.abs(forecast.slopePercentPerHour), 1)}%`
+      let text = t('memoryTrendChange', { value })
+      if (forecast.state === 'rising' && isFiniteNumber(forecast.etaMs)) {
+        text += ` · ${t('memoryTrendEta', {
+          eta: formatDuration(Math.max(0, forecast.etaMs), t),
+          threshold: formatPercent(forecast.thresholdPercent),
+        })}`
+      }
+      return text + forecastConfidenceSuffix(forecast, t)
+    }
+
     function sampleFromSnapshot(payload, t) {
       const diskPercents = {}
       for (const disk of Array.isArray(payload.disks) ? payload.disks : []) {
@@ -1425,18 +1694,52 @@ window.__ModuleLoader__.load({
           row.stats ? h('div', { className: 'dsh-sysmon__powerStats' }, row.stats) : null)))
     }
 
-    function AlertCard({ event, t }) {
+    function AlertCard({ event, t, active = false, snoozeUntil = 0, onSnooze = null, onClearSnooze = null }) {
       const severity = event.severity === 'critical' ? 'critical' : 'warning'
+      const muted = active && isFiniteNumber(snoozeUntil) && snoozeUntil > Date.now()
+      const evidence = alertEvidenceLine(event, t)
+      const canSnooze = active && typeof onSnooze === 'function'
       return h('div', {
-        className: `dsh-sysmon__alert dsh-sysmon__alert--${severity}`,
+        className: `dsh-sysmon__alert dsh-sysmon__alert--${severity}${muted ? ' dsh-sysmon__alert--muted' : ''}`,
         'data-rule': event.ruleId,
         'data-severity': severity,
+        'data-snoozed': muted ? '' : undefined,
       },
       h('div', { className: 'dsh-sysmon__alertHead' },
         h('span', { className: `dsh-sysmon__alertLevel dsh-sysmon__alertLevel--${severity}` },
           t(severity === 'critical' ? 'severityCritical' : 'severityWarning')),
         h('span', { className: 'dsh-sysmon__alertText' }, alertEventText(event, t))),
-      h('div', { className: 'dsh-sysmon__alertMeta' }, alertEventMeta(event, t)))
+      h('div', { className: 'dsh-sysmon__alertMeta' }, alertEventMeta(event, t)),
+      evidence === null ? null : h('div', { className: 'dsh-sysmon__alertEvidence' }, evidence),
+      canSnooze
+        ? h('div', { className: 'dsh-sysmon__alertActions' },
+          muted
+            ? h('span', {
+              className: 'dsh-sysmon__alertMuted',
+              title: t('snoozedUntil', { time: formatResetTime(snoozeUntil) }),
+            }, t('snoozed'))
+            : h('span', { className: 'dsh-sysmon__alertActionLabel' }, t('snoozeLabel')),
+          muted
+            ? h('button', {
+              type: 'button',
+              className: 'dsh-sysmon__alertAction',
+              'data-action': 'clear-snooze',
+              onClick: () => onClearSnooze(event),
+            }, t('snoozeClear'))
+            : h(React.Fragment, null,
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__alertAction',
+                'data-action': 'snooze-15m',
+                onClick: () => onSnooze(event, SNOOZE_SHORT_MS),
+              }, t('snooze15m')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__alertAction',
+                'data-action': 'snooze-1h',
+                onClick: () => onSnooze(event, SNOOZE_LONG_MS),
+              }, t('snooze1h'))))
+        : null)
     }
 
     function Metric({
@@ -1538,6 +1841,7 @@ window.__ModuleLoader__.load({
         historyLoading: false,
         historyError: false,
         historyFetchedAt: 0,
+        snoozes: readStoredSnoozes(),
       }
       const listeners = new Set()
       let started = false
@@ -1580,6 +1884,26 @@ window.__ModuleLoader__.load({
         const open = !state.eventsOpen
         update(previous => ({ ...previous, eventsOpen: open }))
         if (open) void fetchHistory(state.trendRange)
+      }
+
+      function snoozeAlert(conditionKey, durationMs) {
+        if (typeof conditionKey !== 'string' || conditionKey.length === 0 || !isFiniteNumber(durationMs)) return
+        const until = Date.now() + Math.max(0, durationMs)
+        update(previous => {
+          const next = { ...previous, snoozes: { ...(previous.snoozes ?? {}), [conditionKey]: until } }
+          writeStoredSnoozes(next.snoozes)
+          return next
+        })
+      }
+
+      function clearSnooze(conditionKey) {
+        if (typeof conditionKey !== 'string' || !(conditionKey in (state.snoozes ?? {}))) return
+        update(previous => {
+          const nextSnoozes = { ...(previous.snoozes ?? {}) }
+          delete nextSnoozes[conditionKey]
+          writeStoredSnoozes(nextSnoozes)
+          return { ...previous, snoozes: nextSnoozes }
+        })
       }
 
       async function fetchHistory(range = state.trendRange) {
@@ -1648,6 +1972,7 @@ window.__ModuleLoader__.load({
           resetting = false
           resetController = null
           if (stopped) return true
+          writeStoredSnoozes({})
           update(previous => {
             const hasEnergy = previous.data && previous.data.energy && previous.data.energy.supported === true
             let data = hasEnergy
@@ -1672,6 +1997,7 @@ window.__ModuleLoader__.load({
               historyError: false,
               historyFetchedAt: 0,
               data,
+              snoozes: {},
             }
           })
           if (!stopped) void fetchHistory(state.trendRange)
@@ -1760,6 +2086,8 @@ window.__ModuleLoader__.load({
         toggleExpanded,
         setTrendRange,
         toggleEvents,
+        snoozeAlert,
+        clearSnooze,
         resetStatistics,
         stop,
       }
@@ -1911,16 +2239,15 @@ window.__ModuleLoader__.load({
       ))
       const criticalAlertCount = activeAlertList.filter(event => event.severity === 'critical').length
       const warningAlertCount = activeAlertList.length - criticalAlertCount
+      const snoozes = state.snoozes ?? {}
+      const predictions = data.predictions ?? {}
+      const diskForecasts = predictions.disk ?? {}
 
       let summary
       if (stale) {
         summary = { tone: 'warn', text: t('stale') }
       } else if (activeAlertList.length > 0) {
-        const text = criticalAlertCount > 0
-          ? warningAlertCount > 0
-            ? t('statusActiveMixed', { critical: criticalAlertCount, warning: warningAlertCount })
-            : t('statusActiveCritical', { count: criticalAlertCount })
-          : t('statusActiveWarning', { count: warningAlertCount })
+        const text = alertSummaryText(criticalAlertCount, warningAlertCount, t)
         summary = { tone: criticalAlertCount > 0 ? 'error' : 'warn', text }
       } else if (historySpan < SUSTAINED_MS) {
         summary = { tone: 'idle', text: t('statusWarmup') }
@@ -1977,6 +2304,8 @@ window.__ModuleLoader__.load({
         || !isFiniteNumber(memory.commitLimitBytes)) {
         memoryDetails.push(t('memoryExtendedUnavailable'))
       }
+      const memoryTrendText = memoryTrendLine(predictions.memory, t)
+      if (memoryTrendText !== null) memoryDetails.push(memoryTrendText)
       if (showProcesses) {
         if (processSupported) {
           if (topMemoryProcesses.length > 0) {
@@ -2022,12 +2351,22 @@ window.__ModuleLoader__.load({
       }, t('eventsToggle'))))
 
       if (activeAlertList.length > 0) {
+        const onSnooze = (event, durationMs) => snapshotStore.snoozeAlert(alertSnoozeKey(event), durationMs)
+        const onClearSnooze = event => snapshotStore.clearSnooze(alertSnoozeKey(event))
         sections.push(h('div', {
           key: 'active-alerts',
           className: 'dsh-sysmon__alerts',
           role: 'region',
           'aria-label': t('eventsHistoryTitle'),
-        }, activeAlertList.map(event => h(AlertCard, { key: event.id, event, t }))))
+        }, activeAlertList.map(event => h(AlertCard, {
+          key: event.id,
+          event,
+          t,
+          active: true,
+          snoozeUntil: alertSnoozeUntil(snoozes, event),
+          onSnooze,
+          onClearSnooze,
+        }))))
       }
 
       if (state.eventsOpen === true) {
@@ -2111,6 +2450,8 @@ window.__ModuleLoader__.load({
           } else if (isFiniteNumber(disk.percent)) {
             diskDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
           }
+          const diskForecastText = diskForecastLine(diskForecasts[disk.id], t)
+          if (diskForecastText !== null) diskDetails.push(diskForecastText)
           sections.push(h(Metric, {
             key: `disk-${index}`,
             metricKey: `disk-${index}`,
@@ -2416,6 +2757,35 @@ window.__ModuleLoader__.load({
         }, sections))
     }
 
+    function SystemMonitorHud({ t, snapshotStore, variant, wide = true, open = null }) {
+      const state = useSystemSnapshot(snapshotStore)
+      const data = state.data
+      if (!data) return null
+      const hudPreferences = data.preferences?.hud ?? {}
+      const enabled = variant === 'topbar'
+        ? hudPreferences.topbar !== false
+        : hudPreferences.sidebar !== false
+      if (!enabled) return null
+      const active = Array.isArray(data.alerts?.active) ? data.alerts.active : []
+      const model = hudSummary(active, state.snoozes ?? {}, t)
+      if (model === null) return null
+      const rail = variant === 'sidebar' && wide === false
+      const aria = t('hudAria', { text: model.text })
+      return h('button', {
+        type: 'button',
+        className: `dsh-sysmon__hud dsh-sysmon__hud--${variant} dsh-sysmon__hud--${model.tone}${rail ? ' dsh-sysmon__hud--rail' : ''}`,
+        'data-hud': variant,
+        'data-severity': model.critical > 0 ? 'critical' : 'warning',
+        'aria-label': aria,
+        title: aria,
+        onClick: typeof open === 'function' ? open : undefined,
+      },
+      h('span', { className: 'dsh-sysmon__hudDot', 'aria-hidden': 'true' }),
+      rail
+        ? h('span', { className: 'dsh-sysmon__hudCount' }, String(model.total))
+        : h('span', { className: 'dsh-sysmon__hudText' }, model.text))
+    }
+
     function parseBoundedNumber(value, min, max, digits = 0) {
       const trimmed = String(value ?? '').trim()
       if (trimmed === '') return null
@@ -2454,6 +2824,8 @@ window.__ModuleLoader__.load({
         showNetwork: bool('showNetwork'),
         showProcesses: bool('showProcesses'),
         showEnergy: bool('showEnergy'),
+        hudTopbarEnabled: bool('hudTopbarEnabled'),
+        hudSidebarEnabled: bool('hudSidebarEnabled'),
       }
     }
 
@@ -2491,6 +2863,8 @@ window.__ModuleLoader__.load({
         showNetwork: draft.showNetwork === true,
         showProcesses: draft.showProcesses === true,
         showEnergy: draft.showEnergy === true,
+        hudTopbarEnabled: draft.hudTopbarEnabled === true,
+        hudSidebarEnabled: draft.hudSidebarEnabled === true,
       }
     }
 
@@ -2740,6 +3114,15 @@ window.__ModuleLoader__.load({
               ['showEnergy', 'settingsShowEnergy'],
             ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
 
+        h('div', { className: 'dsh-sysmonSettings__section' },
+          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsHudTitle')),
+          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsHudHint')),
+          h('div', { className: 'dsh-sysmonSettings__checks' },
+            [
+              ['hudTopbarEnabled', 'settingsHudTopbar'],
+              ['hudSidebarEnabled', 'settingsHudSidebar'],
+            ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+
         h('div', { className: 'dsh-sysmonSettings__row' },
           h('button', {
             type: 'button',
@@ -2773,8 +3156,25 @@ window.__ModuleLoader__.load({
         ctx.effect(() => () => snapshotStore.stop(), 'system-monitor: shared snapshot sampler')
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'system-monitor: dictionaries')
         const labelText = ctx.locale.bind(NS)
+        let openHudMonitor = () => {}
         function SystemMonitorPanelWithStore(props) {
           return SystemMonitorPanel({ ...props, snapshotStore })
+        }
+        function SystemMonitorTopbarHud(props) {
+          return SystemMonitorHud({
+            ...props,
+            snapshotStore,
+            variant: 'topbar',
+            open: () => openHudMonitor(),
+          })
+        }
+        function SystemMonitorSidebarHud(props) {
+          return SystemMonitorHud({
+            ...props,
+            snapshotStore,
+            variant: 'sidebar',
+            open: () => openHudMonitor(),
+          })
         }
         ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
           name: 'conversation.session.panel.section',
@@ -2783,7 +3183,40 @@ window.__ModuleLoader__.load({
           label: () => labelText('title'),
           locale: NS,
         }, SystemMonitorPanelWithStore))
+        ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
+          name: 'conversation.session.header.utilities',
+          id: 'system-monitor-hud',
+          order: -4,
+          locale: NS,
+        }, SystemMonitorTopbarHud))
+        ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+          name: 'sidebar.footer.action',
+          id: 'system-monitor-hud',
+          order: 2,
+          label: () => labelText('title'),
+          locale: NS,
+        }, SystemMonitorSidebarHud))
         if (typeof ctx.inject === 'function') {
+          ctx.inject(['sidebarRight', 'sidebarRightTabs'], scope => {
+            scope.effect(() => scope.sidebarRightTabs.register({
+              id: HUD_TAB_ID,
+              kind: HUD_TAB_KIND,
+              priority: 'extension',
+              title: () => labelText('title'),
+            }), 'system-monitor: HUD tab type')
+            scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
+              name: 'sidebar.right.pane.tab',
+              key: HUD_TAB_ID,
+              locale: NS,
+            }, SystemMonitorPanelWithStore))
+            openHudMonitor = () => {
+              try {
+                scope.sidebarRight.openTab(HUD_TAB_KIND)
+              } catch {
+                // The right sidebar may not be available without an on-screen Session.
+              }
+            }
+          })
           ctx.inject(['configForms'], scope => {
             const configForm = scope.configForms.get(SETTINGS_NAMESPACE)
             scope.slots.inject('settings.section', () => scope.slots.register({

@@ -7,6 +7,7 @@ import {
   MonitorHistory,
   historyDomainSpec,
 } from './lib/history.js'
+import { analyzeForecasts } from './lib/forecast.js'
 import { SystemMonitor } from './lib/monitor.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
@@ -126,6 +127,8 @@ export const Config = Schema.object({
   showNetwork: visibleSetting('showNetwork', '显示网络指标'),
   showProcesses: visibleSetting('showProcesses', '显示 Top 进程'),
   showEnergy: visibleSetting('showEnergy', '显示能耗与电费'),
+  hudTopbarEnabled: visibleSetting('hudTopbarEnabled', '在会话顶栏显示系统监控 HUD 徽标'),
+  hudSidebarEnabled: visibleSetting('hudSidebarEnabled', '在侧栏底部显示系统监控 HUD 徽标'),
 })
 
 export const name = 'system-monitor'
@@ -237,6 +240,10 @@ export async function apply(ctx, config = {}) {
     return {
       samplingIntervalSeconds: settings.samplingIntervalSeconds,
       visible: readVisibleMetrics(),
+      hud: {
+        topbar: readBoolean(config, 'hudTopbarEnabled', true),
+        sidebar: readBoolean(config, 'hudSidebarEnabled', true),
+      },
       thresholds: {
         cpu: settings.alerts.cpu.thresholdPercent,
         memory: settings.alerts.memory.thresholdPercent,
@@ -351,10 +358,14 @@ export async function apply(ctx, config = {}) {
       }
       try {
         const snapshot = await monitor.waitForSnapshot()
+        const settings = readSettings()
         sendJson(response, 200, {
           ...snapshot,
           alerts: alerts.snapshot(),
           preferences: readPreferences(),
+          predictions: analyzeForecasts(history, {
+            memoryThresholdPercent: settings.alerts.memory.thresholdPercent,
+          }),
         })
       } catch (error) {
         console.warn('[system-monitor] snapshot failed:', error)

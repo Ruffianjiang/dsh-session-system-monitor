@@ -24,7 +24,14 @@ import {
   normalizeElectricityPrice,
   normalizeSamplingInterval,
 } from '../index.js'
-import { AlertEngine, DEFAULT_ALERT_SETTINGS, MonitorHistory, makeHistorySample } from '../lib/history.js'
+import {
+  AlertEngine,
+  DEFAULT_ALERT_SETTINGS,
+  MonitorHistory,
+  alertEventSchema,
+  makeHistorySample,
+} from '../lib/history.js'
+import { analyzeForecasts, MIN_FORECAST_SPAN_MS } from '../lib/forecast.js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -245,7 +252,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.5.0')
+  assert.equal(pkg.version, '1.6.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -256,7 +263,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'README.md', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'README.md', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -286,6 +293,8 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.gpuDurationSeconds.get(), 300)
   assert.equal(parsed.showCpu.get(), true)
   assert.equal(parsed.showProcesses.get(), true)
+  assert.equal(parsed.hudTopbarEnabled.get(), true)
+  assert.equal(parsed.hudSidebarEnabled.get(), true)
   const configured = Config({ electricityPriceYuanPerKwh: 0.62 })
   assert.equal(configured.electricityPriceYuanPerKwh.get(), 0.62)
   const serialized = JSON.stringify(Config.toJSON())
@@ -318,6 +327,7 @@ function syntheticSnapshot(ts, {
   commitLimitBytes = 1000,
   disks = [{ id: 'C:', percent: 50, freeBytes: 500 }],
   gpus = [{ percent: 10, temperatureC: 50, powerW: 10, powerLimitW: 100 }],
+  processes = undefined,
 } = {}) {
   return {
     ts,
@@ -334,6 +344,7 @@ function syntheticSnapshot(ts, {
     gpu: { gpus },
     network: { downBps: 0, upBps: 0 },
     energy: { cpuPowerW: 1, combinedSinceBootWh: 0, sinceResetWh: 0 },
+    processes,
   }
 }
 
@@ -388,6 +399,51 @@ test('MonitorHistory keeps 5m/15m raw windows and a one-hour minute series', () 
   assert.ok(history.drainExpiredMinuteKeys().length > 0)
 })
 
+test('analyzeForecasts produces disk ETA and memory trend only after enough coverage', () => {
+  const base = 1_800_000_000_000
+  const history = new MonitorHistory()
+  for (let index = 0; index <= 5; index += 1) {
+    history.add(syntheticSnapshot(base + index * 60_000, {
+      availableBytes: 1000 - index * 5,
+      totalBytes: 1000,
+      disks: [{ id: 'C:', percent: 50 + index, freeBytes: 120_000_000 - index * 1_000_000, totalBytes: 2_000_000_000 }],
+    }))
+  }
+  const early = analyzeForecasts(history, { memoryThresholdPercent: 85 })
+  assert.equal(early.disk['C:'].state, 'collecting')
+  assert.equal(early.memory.state, 'collecting')
+  assert.ok(early.disk['C:'].spanMs < MIN_FORECAST_SPAN_MS)
+
+  for (let index = 6; index <= 11; index += 1) {
+    history.add(syntheticSnapshot(base + index * 60_000, {
+      availableBytes: 1000 - index * 5,
+      totalBytes: 1000,
+      disks: [{ id: 'C:', percent: 50 + index, freeBytes: 120_000_000 - index * 1_000_000, totalBytes: 2_000_000_000 }],
+    }))
+  }
+  const forecast = analyzeForecasts(history, { memoryThresholdPercent: 85 })
+  assert.equal(forecast.disk['C:'].state, 'forecast')
+  assert.ok(forecast.disk['C:'].etaMs > 0)
+  assert.ok(forecast.disk['C:'].etaMs < 2 * 60 * 60_000)
+  assert.equal(forecast.disk['C:'].confidence, 'high')
+  assert.equal(forecast.memory.state, 'rising')
+  assert.ok(forecast.memory.slopePercentPerHour > 0)
+  assert.ok(forecast.memory.etaMs > 0)
+  assert.equal(forecast.memory.thresholdPercent, 85)
+})
+
+test('analyzeForecasts keeps flat disk and memory readings stable', () => {
+  const base = 1_800_000_000_000
+  const history = new MonitorHistory()
+  for (let index = 0; index <= 11; index += 1) {
+    history.add(syntheticSnapshot(base + index * 60_000, { availableBytes: 500, totalBytes: 1000 }))
+  }
+  const forecast = analyzeForecasts(history, { memoryThresholdPercent: 85 })
+  assert.equal(forecast.disk['C:'].state, 'stable')
+  assert.equal(forecast.memory.state, 'stable')
+  assert.equal(forecast.memory.etaMs, null)
+})
+
 test('AlertEngine opens, escalates, and resolves sustained and immediate events', () => {
   const base = 1_800_000_000_000
   const settings = {
@@ -421,12 +477,22 @@ test('AlertEngine opens, escalates, and resolves sustained and immediate events'
   step(10_000, { cpu: 90 })
   step(20_000, { cpu: 90 })
   assert.equal(alerts.snapshot().activeCount, 0)
-  step(30_000, { cpu: 90 })
+  step(30_000, {
+    cpu: 90,
+    processes: {
+      topCpu: [{ name: 'Busy Process', pid: 4242, cpuPercent: 87.5, memoryBytes: 2048 }],
+      topMemory: [],
+    },
+  })
   let active = alerts.snapshot().active
   assert.equal(active.length, 1)
   assert.equal(active[0].ruleId, 'cpu')
   assert.equal(active[0].severity, 'critical')
   assert.equal(active[0].startedAt, base + 30_000)
+  assert.equal(active[0].evidence.processName, 'Busy Process')
+  assert.equal(active[0].evidence.processPid, 4242)
+  assert.equal(active[0].evidence.processCpuPercent, 87.5)
+  assert.equal(alertEventSchema.safeParse(active[0]).success, true)
   assert.ok(changed.some(event => event.id === active[0].id))
 
   step(40_000, { cpu: 90 })
@@ -436,11 +502,13 @@ test('AlertEngine opens, escalates, and resolves sustained and immediate events'
   assert.equal(cpuEvents.length, 1)
   assert.equal(cpuEvents[0].endedAt, base + 50_000)
 
-  step(60_000, { cpu: 50, disks: [{ id: 'C:', percent: 92, freeBytes: 500 }] })
+  step(60_000, { cpu: 50, disks: [{ id: 'C:', percent: 92, freeBytes: 500, totalBytes: 2000 }] })
   active = alerts.snapshot().active
   assert.equal(active.length, 1)
   assert.equal(active[0].ruleId, 'disk')
   assert.equal(active[0].severity, 'warning')
+  assert.equal(active[0].evidence.freeBytes, 500)
+  assert.equal(active[0].evidence.totalBytes, 2000)
   step(70_000, { cpu: 50, disks: [{ id: 'C:', percent: 96, freeBytes: 500 }] })
   active = alerts.snapshot().active
   assert.equal(active[0].severity, 'critical')
@@ -538,6 +606,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     showNetwork: true,
     showProcesses: true,
     showEnergy: true,
+    hudTopbarEnabled: true,
+    hudSidebarEnabled: true,
   }
   let settingsValues = { ...defaultSettings, electricityPriceYuanPerKwh: 0.62 }
   let settingsRevision = 1
@@ -580,6 +650,19 @@ test('client factory registers the Session panel section and matching zh/en dict
       return settingsForm
     },
   }
+  const sidebarTabs = []
+  let sidebarOpened = []
+  const sidebarRight = {
+    openTab(kind, options) {
+      sidebarOpened.push({ kind, options })
+    },
+  }
+  const sidebarRightTabs = {
+    register(definition) {
+      sidebarTabs.push(definition)
+      return () => {}
+    },
+  }
   const ctx = {
     effect(callback) {
       const cleanup = callback()
@@ -587,10 +670,11 @@ test('client factory registers the Session panel section and matching zh/en dict
       return cleanup
     },
     inject(names, callback) {
-      assert.deepEqual(names, ['configForms'])
       return callback(ctx)
     },
     configForms,
+    sidebarRight,
+    sidebarRightTabs,
     locale: {
       register(namespace, values) {
         assert.equal(namespace, 'system-monitor')
@@ -616,9 +700,26 @@ test('client factory registers the Session panel section and matching zh/en dict
   plugin.apply(ctx)
   let registration = registrations.get('conversation.session.panel.section')
   const settingsRegistration = registrations.get('settings.section')
+  const headerHudRegistration = registrations.get('conversation.session.header.utilities')
+  const sidebarHudRegistration = registrations.get('sidebar.footer.action')
+  const sidebarBodyRegistration = registrations.get('sidebar.right.pane.tab')
   assert.ok(registration)
   assert.ok(settingsRegistration)
-  assert.deepEqual(slotKeys.slice().sort(), ['conversation.session.panel.section', 'settings.section'])
+  assert.ok(headerHudRegistration)
+  assert.ok(sidebarHudRegistration)
+  assert.ok(sidebarBodyRegistration)
+  assert.equal(sidebarTabs.length, 1)
+  assert.equal(sidebarTabs[0].id, 'dsh-session-system-monitor/monitor')
+  assert.equal(sidebarTabs[0].kind, 'system-monitor-hud')
+  assert.equal(sidebarTabs[0].title(), 'System monitor')
+  assert.equal(sidebarBodyRegistration.metadata.key, 'dsh-session-system-monitor/monitor')
+  assert.deepEqual(slotKeys.slice().sort(), [
+    'conversation.session.header.utilities',
+    'conversation.session.panel.section',
+    'settings.section',
+    'sidebar.footer.action',
+    'sidebar.right.pane.tab',
+  ])
   assert.deepEqual(configFormRequests, ['system-monitor'])
   assert.equal(settingsRegistration.metadata.id, 'system-monitor')
   assert.equal(settingsRegistration.metadata.order, 30)
@@ -734,6 +835,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     },
     preferences: {
       samplingIntervalSeconds: 2,
+      hud: { topbar: true, sidebar: true },
       visible: {
         cpu: true,
         memory: true,
@@ -750,6 +852,30 @@ test('client factory registers the Session panel section and matching zh/en dict
         gpu: 90,
         gpuTemp: 85,
         gpuPower: 95,
+      },
+    },
+    predictions: {
+      disk: {
+        'C:': {
+          state: 'forecast',
+          sampleCount: 11,
+          spanMs: 600_000,
+          freeBytes: 60 * 1024 ** 3,
+          slopeBytesPerHour: -(1024 ** 3),
+          etaMs: 2 * 60 * 60_000,
+          beyondHorizon: false,
+          confidence: 'high',
+        },
+      },
+      memory: {
+        state: 'rising',
+        sampleCount: 11,
+        spanMs: 600_000,
+        currentPressure: 50,
+        thresholdPercent: 85,
+        slopePercentPerHour: 2,
+        etaMs: 10 * 60_000,
+        confidence: 'low',
       },
     },
   }
@@ -852,6 +978,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /System/)
     assert.match(openedText, /40 GB used of 100 GB/)
     assert.match(openedText, /Free 60 GB/)
+    assert.match(openedText, /Fill forecast: full in about 2h 0m 0s/)
+    assert.match(openedText, /Memory pressure trend: \+2%\/h/)
+    assert.match(openedText, /low confidence/)
     assert.match(openedText, /Read 2 KB\/s · write 4 KB\/s/)
     assert.match(openedText, /Test GPU/)
     assert.match(openedText, /VRAM 25% · 2 GB \/ 8 GB · 42°C · 20 W/)
@@ -940,6 +1069,7 @@ test('client factory registers the Session panel section and matching zh/en dict
       severity: 'critical',
       lastValue: 90,
       peak: 90,
+      evidence: { gpuName: 'Test GPU' },
     })
     const gpuPowerAlert = makeAlertEvent('gpuPower', {
       id: 'gpu-power-event',
@@ -1004,6 +1134,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(hotSummary, /Critical: 2/)
     assert.match(hotSummary, /GPU temperature is high: 90°C \(threshold 85°C\)/)
     assert.match(hotSummary, /GPU power is near its limit: 99% \(threshold 95%\)/)
+    assert.match(hotSummary, /GPU: Test GPU/)
     const hotGpuButton = collectNodes(hotNodes, node => node.type === 'button')
       .find(button => button.props['data-metric'] === 'gpu-0')
     assert.ok(hotGpuButton)
@@ -1011,6 +1142,53 @@ test('client factory registers the Session panel section and matching zh/en dict
     const hotOpenedText = harness.collect(harness.expand(harness.render(Component, { t }))).text.join(' ')
     assert.match(hotOpenedText, /GPU power near or at limit \(99 W \/ 100 W\)/)
     assert.match(hotOpenedText, /VRAM 25% · 2 GB \/ 8 GB/)
+
+    const beforeSnoozeNodes = harness.expand(harness.render(Component, { t }))
+    const snoozeButton = collectNodes(beforeSnoozeNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'snooze-15m'
+    ))[0]
+    assert.ok(snoozeButton)
+    snoozeButton.props.onClick()
+    const afterSnoozeNodes = harness.expand(harness.render(Component, { t }))
+    const afterSnoozeText = harness.collect(afterSnoozeNodes).text.join(' ')
+    assert.match(afterSnoozeText, /Muted/)
+    assert.match(afterSnoozeText, /Resume alerts/)
+    assert.ok(collectNodes(afterSnoozeNodes, node => node.props?.['data-snoozed'] !== undefined).length >= 1)
+
+    harness.reset()
+    const HeaderHud = registrations.get('conversation.session.header.utilities').component
+    let hudNodes = harness.expand(harness.render(HeaderHud, { t }))
+    let hudText = harness.collect(hudNodes).text.join(' ')
+    assert.match(hudText, /Critical: 1/)
+    const hudButton = collectNodes(hudNodes, node => node.type === 'button' && node.props['data-hud'] === 'topbar')[0]
+    assert.ok(hudButton)
+    const openedBeforeHudClick = sidebarOpened.length
+    hudButton.props.onClick()
+    assert.equal(sidebarOpened.length, openedBeforeHudClick + 1)
+    assert.equal(sidebarOpened.at(-1).kind, 'system-monitor-hud')
+
+    harness.reset()
+    const SidebarHud = registrations.get('sidebar.footer.action').component
+    hudNodes = harness.expand(harness.render(SidebarHud, { t, wide: true }))
+    hudText = harness.collect(hudNodes).text.join(' ')
+    assert.match(hudText, /Critical: 1/)
+    const sidebarHudButton = collectNodes(hudNodes, node => node.type === 'button' && node.props['data-hud'] === 'sidebar')[0]
+    assert.ok(sidebarHudButton)
+    const openedBeforeSidebarHudClick = sidebarOpened.length
+    sidebarHudButton.props.onClick()
+    assert.equal(sidebarOpened.length, openedBeforeSidebarHudClick + 1)
+    assert.equal(sidebarOpened.at(-1).kind, 'system-monitor-hud')
+
+    harness.reset()
+    const withSnoozeNodes = harness.expand(harness.render(Component, { t }))
+    const clearSnooze = collectNodes(withSnoozeNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'clear-snooze'
+    ))[0]
+    assert.ok(clearSnooze)
+    clearSnooze.props.onClick()
+    harness.reset()
+    hudNodes = harness.expand(harness.render(HeaderHud, { t }))
+    assert.match(harness.collect(hudNodes).text.join(' '), /Critical: 2/)
 
     restartClient()
     const originalDateNow = Date.now
@@ -1026,6 +1204,12 @@ test('client factory registers the Session panel section and matching zh/en dict
         lastSeenAt: fakeNow,
         lastValue: 90,
         peak: 90,
+        evidence: {
+          processName: 'Busy App',
+          processPid: 1234,
+          processCpuPercent: 12.5,
+          processMemoryBytes: 500 * 1024 ** 2,
+        },
       })
       fakePayload = {
         ...fakePayload,
@@ -1062,6 +1246,7 @@ test('client factory registers the Session panel section and matching zh/en dict
       const warningText = harness.collect(warningNodes).text.join(' ')
       assert.match(warningText, /Critical: 1/)
       assert.match(warningText, /CPU sustained high usage: 90% \(threshold 85%\)/)
+      assert.match(warningText, /Related process: Busy App \(PID 1234\) · CPU 12\.5% · memory 500 MB/)
       const sparkLines = collectNodes(warningNodes, node => node.type === 'polyline')
       assert.ok(sparkLines.length >= 5)
       assert.ok(sparkLines.every(line => !line.props.points.includes('NaN')))
@@ -1303,6 +1488,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
     gpuThresholdPercent: 88,
     showNetwork: false,
     showProcesses: false,
+    hudSidebarEnabled: false,
   }))
   assert.equal(host.routes.length, 3)
   const route = host.routes.find(item => item.path === '/system-monitor/snapshot')
@@ -1397,6 +1583,10 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.equal(payload.preferences.thresholds.gpu, 88)
   assert.equal(payload.preferences.thresholds.gpuTemp, 85)
   assert.equal(payload.preferences.thresholds.gpuPower, 95)
+  assert.deepEqual(payload.preferences.hud, { topbar: true, sidebar: false })
+  assert.ok(payload.predictions && typeof payload.predictions === 'object')
+  assert.ok(payload.predictions.disk && typeof payload.predictions.disk === 'object')
+  assert.ok(['collecting', 'stable', 'forecast'].includes(payload.predictions.memory.state))
   assert.deepEqual(payload.preferences.visible, {
     cpu: true,
     memory: true,
