@@ -83,7 +83,7 @@ window.__ModuleLoader__.load({
       noDisk: '未检测到磁盘',
       vram: '显存 {percent} · {used} / {total}',
       noGpu: '未检测到 GPU',
-      networkValue: '↓ {down} ↑ {up}',
+      networkValue: '↑ {up} ↓ {down}',
       networkSubtitle: '所有网络接口合计',
       networkErrorDetail: '暂时无法读取网络速率',
       networkUnavailableDetail: '当前平台暂不支持网络速率采样',
@@ -120,8 +120,8 @@ window.__ModuleLoader__.load({
       eventsEmpty: '暂无事件',
       trendStats: '趋势平均 {avg} · 峰值 {peak}',
       trendCollecting: '正在收集趋势…',
-      networkTrendAvg: '趋势平均 ↓ {down} ↑ {up}',
-      networkTrendPeak: '趋势峰值 ↓ {down} ↑ {up}',
+      networkTrendAvg: '趋势平均 ↑ {up} ↓ {down}',
+      networkTrendPeak: '趋势峰值 ↑ {up} ↓ {down}',
       durationSeconds: '{seconds} 秒',
       durationMinutes: '{minutes} 分 {seconds} 秒',
       durationHours: '{hours} 小时 {minutes} 分 {seconds} 秒',
@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
       diskFree: '剩余 {free}',
       diskIo: '读 {read} · 写 {write}',
       networkDefaultSuffix: '（默认）',
-      networkInterface: '{name} · ↓ {down} ↑ {up}',
+      networkInterface: '{name} · ↑ {up} ↓ {down}',
       networkInterfacePending: '{name} · 采样中…',
       networkMoreInterfaces: '另有 {count} 个接口',
       gpuTempHigh: '{name} 温度偏高（{temp}°C）',
@@ -245,7 +245,7 @@ window.__ModuleLoader__.load({
       noDisk: 'No disk detected',
       vram: 'VRAM {percent} · {used} / {total}',
       noGpu: 'No GPU detected',
-      networkValue: '↓ {down} ↑ {up}',
+      networkValue: '↑ {up} ↓ {down}',
       networkSubtitle: 'All network interfaces combined',
       networkErrorDetail: 'Network speed is temporarily unavailable',
       networkUnavailableDetail: 'Network speed is not available on this platform',
@@ -282,8 +282,8 @@ window.__ModuleLoader__.load({
       eventsEmpty: 'No events yet',
       trendStats: 'Trend avg {avg} · peak {peak}',
       trendCollecting: 'Collecting trend…',
-      networkTrendAvg: 'Trend avg ↓ {down} ↑ {up}',
-      networkTrendPeak: 'Trend peak ↓ {down} ↑ {up}',
+      networkTrendAvg: 'Trend avg ↑ {up} ↓ {down}',
+      networkTrendPeak: 'Trend peak ↑ {up} ↓ {down}',
       durationSeconds: '{seconds}s',
       durationMinutes: '{minutes}m {seconds}s',
       durationHours: '{hours}h {minutes}m {seconds}s',
@@ -295,7 +295,7 @@ window.__ModuleLoader__.load({
       diskFree: 'Free {free}',
       diskIo: 'Read {read} · write {write}',
       networkDefaultSuffix: ' (default)',
-      networkInterface: '{name}: ↓ {down} ↑ {up}',
+      networkInterface: '{name}: ↑ {up} ↓ {down}',
       networkInterfacePending: '{name}: sampling…',
       networkMoreInterfaces: '{count} more interfaces',
       gpuTempHigh: '{name} temperature high ({temp}°C)',
@@ -436,6 +436,8 @@ window.__ModuleLoader__.load({
   color: inherit;
   font: inherit;
   line-height: 16px;
+  text-align: center;
+  text-align-last: center;
   cursor: pointer;
 }
 .dsh-sysmon__rangeSelect:hover {
@@ -2223,8 +2225,8 @@ window.__ModuleLoader__.load({
         networkDetails = [t('networkErrorDetail')]
       } else if (hasNetworkReading) {
         networkValue = h(React.Fragment, null,
-          h('span', { className: 'dsh-sysmon__valuePart' }, `↓ ${formatRate(network.downBps)}`),
-          h('span', { className: 'dsh-sysmon__valuePart' }, `↑ ${formatRate(network.upBps)}`))
+          h('span', { className: 'dsh-sysmon__valuePart' }, `↑ ${formatRate(network.upBps)}`),
+          h('span', { className: 'dsh-sysmon__valuePart' }, `↓ ${formatRate(network.downBps)}`))
         networkDetails = [t('networkSubtitle')]
       } else {
         networkValue = t('sampling')
