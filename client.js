@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
     const HIGH_MEMORY = 90
     const HIGH_GPU = 90
     const HIGH_DISK = 90
+    const GPU_TEMP_WARN = 85
+    const GPU_POWER_WARN = 95
 
     const zh = {
       title: '系统监控',
@@ -41,7 +43,7 @@ window.__ModuleLoader__.load({
       memoryDetail: '已用 {used}，共 {total}',
       diskDetail: '已用 {used}，共 {total}',
       noDisk: '未检测到磁盘',
-      vram: '显存 {used} / {total}',
+      vram: '显存 {percent} · {used} / {total}',
       noGpu: '未检测到 GPU',
       networkValue: '↓ {down} ↑ {up}',
       networkSubtitle: '所有网络接口合计',
@@ -61,6 +63,25 @@ window.__ModuleLoader__.load({
       networkTrendPeak: '趋势峰值 ↓ {down} ↑ {up}',
       durationSeconds: '{seconds} 秒',
       durationMinutes: '{minutes} 分 {seconds} 秒',
+      perCore: '每核占用',
+      coreLabel: '核心 {index} · {percent}',
+      memoryAvailable: '可用 {available}',
+      memoryCache: '缓存 {cache}',
+      memoryCommitted: '提交 {committed} / {limit}',
+      diskFree: '剩余 {free}',
+      diskIo: '读 {read} · 写 {write}',
+      networkDefaultSuffix: '（默认）',
+      networkInterface: '{name} · ↓ {down} ↑ {up}',
+      networkInterfacePending: '{name} · 采样中…',
+      networkMoreInterfaces: '另有 {count} 个接口',
+      gpuTempHigh: '{name} 温度偏高（{temp}°C）',
+      gpuPowerHigh: '{name} 功耗接近或达到上限（{draw} W / {limit} W）',
+      statusMoreAlerts: '另有 {count} 项告警',
+      perCoreUnavailable: '每核占用暂不可用',
+      memoryExtendedUnavailable: '缓存 / 提交量暂不可用',
+      diskIoUnavailable: '读写速度暂不可用',
+      gpuDetailUnavailable: '温度 / 功耗读数不可用',
+      networkInterfacesUnavailable: '网卡明细暂不可用',
     }
 
     const en = {
@@ -86,7 +107,7 @@ window.__ModuleLoader__.load({
       memoryDetail: '{used} used of {total}',
       diskDetail: '{used} used of {total}',
       noDisk: 'No disk detected',
-      vram: 'VRAM {used} of {total}',
+      vram: 'VRAM {percent} · {used} / {total}',
       noGpu: 'No GPU detected',
       networkValue: '↓ {down} ↑ {up}',
       networkSubtitle: 'All network interfaces combined',
@@ -106,6 +127,25 @@ window.__ModuleLoader__.load({
       networkTrendPeak: 'Trend peak ↓ {down} ↑ {up}',
       durationSeconds: '{seconds}s',
       durationMinutes: '{minutes}m {seconds}s',
+      perCore: 'Per-core usage',
+      coreLabel: 'Core {index}: {percent}',
+      memoryAvailable: 'Available {available}',
+      memoryCache: 'Cached {cache}',
+      memoryCommitted: 'Committed {committed} / {limit}',
+      diskFree: 'Free {free}',
+      diskIo: 'Read {read} · write {write}',
+      networkDefaultSuffix: ' (default)',
+      networkInterface: '{name}: ↓ {down} ↑ {up}',
+      networkInterfacePending: '{name}: sampling…',
+      networkMoreInterfaces: '{count} more interfaces',
+      gpuTempHigh: '{name} temperature high ({temp}°C)',
+      gpuPowerHigh: '{name} power near or at limit ({draw} W / {limit} W)',
+      statusMoreAlerts: '{count} more',
+      perCoreUnavailable: 'Per-core usage unavailable',
+      memoryExtendedUnavailable: 'Cache / commit details unavailable',
+      diskIoUnavailable: 'Read / write speed unavailable',
+      gpuDetailUnavailable: 'Temperature / power readings unavailable',
+      networkInterfacesUnavailable: 'Per-interface details unavailable',
     }
 
     const STYLE = `
@@ -287,6 +327,46 @@ window.__ModuleLoader__.load({
   line-height: 17px;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+.dsh-sysmon__detail--warn {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-sysmon__detail--error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__cores {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.dsh-sysmon__coreTitle {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 17px;
+}
+.dsh-sysmon__coreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8px, 1fr));
+  grid-auto-rows: 18px;
+  gap: 2px;
+  align-items: end;
+  min-width: 0;
+}
+.dsh-sysmon__core {
+  display: flex;
+  align-items: flex-end;
+  height: 18px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-sysmon__coreFill {
+  display: block;
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  background: var(--dsw-alias-brand-primary);
 }
 .dsh-sysmon__footer {
   display: flex;
@@ -486,7 +566,65 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    function Metric({ metricKey, label, value, percent, tone, points, details, open, onToggle }) {
+    function CoreBars({ values, t }) {
+      if (!Array.isArray(values) || values.length === 0) return null
+      return h('div', { className: 'dsh-sysmon__cores' },
+        h('div', { className: 'dsh-sysmon__coreTitle' }, t('perCore')),
+        h('div', { className: 'dsh-sysmon__coreGrid' }, values.map((value, index) => {
+          const percent = isFiniteNumber(value) ? Math.max(0, Math.min(100, value)) : 0
+          const label = t('coreLabel', { index: index + 1, percent: formatPercent(value) })
+          return h('span', {
+            key: index,
+            className: 'dsh-sysmon__core',
+            role: 'img',
+            title: label,
+            'aria-label': label,
+          }, h('span', {
+            className: 'dsh-sysmon__coreFill',
+            style: { height: `${percent > 0 ? Math.max(percent, 1) : 0}%` },
+          }))
+        })))
+    }
+
+    function networkInterfaceDetails(interfaces, defaultName, t) {
+      if (!Array.isArray(interfaces) || interfaces.length === 0) return []
+      const rows = interfaces
+        .filter(iface => iface && typeof iface.name === 'string' && iface.name.trim())
+        .filter(iface => (
+          iface.name === defaultName
+          || isFiniteNumber(iface.downBps)
+          || isFiniteNumber(iface.upBps)
+        ))
+        .map(iface => ({
+          ...iface,
+          isDefault: iface.name === defaultName,
+          total: (isFiniteNumber(iface.downBps) ? iface.downBps : 0)
+            + (isFiniteNumber(iface.upBps) ? iface.upBps : 0),
+        }))
+        .sort((left, right) => (
+          Number(right.isDefault) - Number(left.isDefault)
+          || right.total - left.total
+          || left.name.localeCompare(right.name)
+        ))
+      const visible = rows.slice(0, 6)
+      const lines = visible.map(iface => {
+        const name = iface.name + (iface.isDefault ? t('networkDefaultSuffix') : '')
+        if (isFiniteNumber(iface.downBps) && isFiniteNumber(iface.upBps)) {
+          return t('networkInterface', {
+            name,
+            down: formatRate(iface.downBps),
+            up: formatRate(iface.upBps),
+          })
+        }
+        return t('networkInterfacePending', { name })
+      })
+      if (rows.length > visible.length) {
+        lines.push(t('networkMoreInterfaces', { count: rows.length - visible.length }))
+      }
+      return lines
+    }
+
+    function Metric({ metricKey, label, value, percent, tone, points, details, extra, open, onToggle }) {
       const numeric = isFiniteNumber(percent)
       const width = numeric ? Math.max(0, Math.min(100, percent)) : null
       const valueClass = 'dsh-sysmon__value' + (tone ? ` dsh-sysmon__value--${tone}` : '')
@@ -502,10 +640,15 @@ window.__ModuleLoader__.load({
           style: { width: `${width}%` },
         })))
       }
-      details.forEach((text, index) => {
+      if (extra !== null && extra !== undefined) {
+        bodyChildren.push(h('div', { key: 'extra', className: 'dsh-sysmon__extra' }, extra))
+      }
+      details.forEach((entry, index) => {
+        const text = typeof entry === 'string' ? entry : entry.text
+        const detailTone = typeof entry === 'string' ? '' : entry.tone
         bodyChildren.push(h('div', {
           key: `detail-${index}`,
-          className: 'dsh-sysmon__detail',
+          className: 'dsh-sysmon__detail' + (detailTone ? ` dsh-sysmon__detail--${detailTone}` : ''),
           title: text,
         }, text))
       })
@@ -539,67 +682,107 @@ window.__ModuleLoader__.load({
           : null)
     }
 
-    function useSystemSnapshot() {
-      const [state, setState] = React.useState({ data: null, error: false, loading: true, history: [] })
+    function createSnapshotStore() {
+      let state = { data: null, error: false, loading: true, history: [], expanded: {} }
+      const listeners = new Set()
+      let started = false
+      let stopped = false
+      let timer = null
+      let controller = null
 
-      React.useEffect(() => {
-        let active = true
-        let timer = null
-        let controller = null
+      function update(updater) {
+        const next = typeof updater === 'function' ? updater(state) : updater
+        if (next === state) return
+        state = next
+        for (const listener of [...listeners]) listener()
+      }
 
-        async function poll() {
-          controller = new AbortController()
-          const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
-          try {
-            const response = await fetch(SNAPSHOT_ROUTE, {
-              headers: { accept: 'application/json' },
-              cache: 'no-store',
-              signal: controller.signal,
-            })
-            if (!response.ok) throw new Error(`HTTP ${response.status}`)
-            const payload = await response.json()
-            if (!payload || typeof payload !== 'object' || typeof payload.ts !== 'number'
-              || typeof payload.ready !== 'boolean') {
-              throw new Error('Invalid snapshot')
-            }
-            if (active) {
-              if (payload.ready) {
-                const receivedAt = Date.now()
-                setState(previous => {
-                  const history = appendHistory(previous.history ?? [], payload, receivedAt)
-                  return { ...previous, data: payload, error: false, loading: false, history }
-                })
-              } else {
-                setState(previous => ({ ...previous, error: false, loading: true }))
-              }
-            }
-          } catch {
-            if (active) {
-              setState(previous => ({ ...previous, error: true, loading: false }))
-            }
-          } finally {
-            clearTimeout(abortTimer)
-            if (active) timer = setTimeout(poll, POLL_MS)
+      function toggleExpanded(key) {
+        update(previous => ({
+          ...previous,
+          expanded: { ...previous.expanded, [key]: !previous.expanded[key] },
+        }))
+      }
+
+      async function poll() {
+        if (stopped) return
+        controller = new AbortController()
+        const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+        try {
+          const response = await fetch(SNAPSHOT_ROUTE, {
+            headers: { accept: 'application/json' },
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const payload = await response.json()
+          if (!payload || typeof payload !== 'object' || typeof payload.ts !== 'number'
+            || typeof payload.ready !== 'boolean') {
+            throw new Error('Invalid snapshot')
           }
+          if (!stopped) {
+            if (payload.ready) {
+              const receivedAt = Date.now()
+              update(previous => {
+                const history = appendHistory(previous.history ?? [], payload, receivedAt)
+                return { ...previous, data: payload, error: false, loading: false, history }
+              })
+            } else {
+              update(previous => ({ ...previous, error: false, loading: true }))
+            }
+          }
+        } catch {
+          if (!stopped) update(previous => ({ ...previous, error: true, loading: false }))
+        } finally {
+          clearTimeout(abortTimer)
+          if (!stopped) timer = setTimeout(poll, POLL_MS)
         }
+      }
 
+      function start() {
+        if (started || stopped) return
+        started = true
         void poll()
-        return () => {
-          active = false
-          if (timer !== null) clearTimeout(timer)
-          controller?.abort()
-        }
-      }, [])
+      }
 
+      function subscribe(listener) {
+        listeners.add(listener)
+        start()
+        return () => { listeners.delete(listener) }
+      }
+
+      function stop() {
+        if (stopped) return
+        stopped = true
+        listeners.clear()
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+        }
+        controller?.abort()
+      }
+
+      return {
+        getState: () => state,
+        subscribe,
+        toggleExpanded,
+        stop,
+      }
+    }
+
+    function useSystemSnapshot(snapshotStore) {
+      const [state, setState] = React.useState(() => snapshotStore.getState())
+      React.useEffect(() => {
+        setState(snapshotStore.getState())
+        return snapshotStore.subscribe(() => setState(snapshotStore.getState()))
+      }, [snapshotStore])
       return state
     }
 
-    function SystemMonitorPanel({ t }) {
-      const state = useSystemSnapshot()
-      const [expanded, setExpanded] = React.useState({})
-      const toggleMetric = key => {
-        setExpanded(previous => ({ ...previous, [key]: !previous[key] }))
-      }
+    function SystemMonitorPanel({ t, snapshotStore }) {
+      const state = useSystemSnapshot(snapshotStore)
+      const expanded = state.expanded ?? {}
+      const toggleMetric = key => snapshotStore.toggleExpanded(key)
       const isOpen = key => expanded[key] === true
 
       if (state.data === null) {
@@ -629,11 +812,26 @@ window.__ModuleLoader__.load({
       const networkError = network.error === true
       const hasNetworkReading = typeof network.downBps === 'number' || typeof network.upBps === 'number'
       const hasGpuUsage = gpus.some(gpu => isFiniteNumber(gpu.percent))
+      const hasPerCore = Array.isArray(cpu.perCore) && cpu.perCore.some(isFiniteNumber)
+      const hasMemoryDetails = isFiniteNumber(memory.availableBytes)
+        && isFiniteNumber(memory.cacheBytes)
+        && isFiniteNumber(memory.committedBytes)
+        && isFiniteNumber(memory.commitLimitBytes)
+      const hasDiskDetails = disks.length > 0
+        && disks.every(disk => isFiniteNumber(disk.readBps) && isFiniteNumber(disk.writeBps))
+      const hasGpuDetails = gpus.length > 0 && gpus.every(gpu => (
+        isFiniteNumber(gpu.temperatureC)
+        && isFiniteNumber(gpu.powerW)
+        && isFiniteNumber(gpu.powerLimitW)
+      ))
+      const hasNetworkDetails = Array.isArray(network.interfaces) && network.interfaces.length > 0
+        && network.interfaces.some(iface => isFiniteNumber(iface.downBps) || isFiniteNumber(iface.upBps))
       const hasUnavailable = !isFiniteNumber(cpu.percent)
         || !isFiniteNumber(memory.percent)
         || disks.length === 0
         || gpuLoading || !hasGpuUsage
         || !supportedNetwork || networkError || !hasNetworkReading
+        || !hasPerCore || !hasMemoryDetails || !hasDiskDetails || !hasGpuDetails || !hasNetworkDetails
 
       const cpuPoints = seriesFor(trendHistory, sample => sample.cpu)
       const memoryPoints = seriesFor(trendHistory, sample => sample.memory)
@@ -656,44 +854,95 @@ window.__ModuleLoader__.load({
       }
       const diskAlert = worstDisk !== null && worstDisk.percent >= HIGH_DISK
 
+      let gpuTemperaturePeak = null
+      let gpuPowerPeak = null
+      gpus.forEach((gpu, index) => {
+        const label = gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu')
+        if (isFiniteNumber(gpu.temperatureC)
+          && (gpuTemperaturePeak === null || gpu.temperatureC > gpuTemperaturePeak.value)) {
+          gpuTemperaturePeak = { value: gpu.temperatureC, label }
+        }
+        if (isFiniteNumber(gpu.powerW) && isFiniteNumber(gpu.powerLimitW) && gpu.powerLimitW > 0) {
+          const powerPercent = (gpu.powerW / gpu.powerLimitW) * 100
+          if (gpuPowerPeak === null || powerPercent > gpuPowerPeak.percent) {
+            gpuPowerPeak = {
+              percent: powerPercent,
+              powerW: gpu.powerW,
+              limitW: gpu.powerLimitW,
+              label,
+            }
+          }
+        }
+      })
+
       let summary
       if (stale) {
         summary = { tone: 'warn', text: t('stale') }
-      } else if (diskAlert) {
-        summary = {
-          tone: alertTone(worstDisk.percent, HIGH_DISK) || 'warn',
-          text: t('statusDiskLow', {
-            id: worstDisk.id || '—',
-            percent: formatPercent(worstDisk.percent),
-          }),
-        }
-      } else if (memoryStreak >= SUSTAINED_MS) {
-        summary = {
-          tone: alertTone(memory.percent, HIGH_MEMORY) || 'warn',
-          text: t('statusMemoryHigh', { duration: formatDuration(memoryStreak, t) }),
-        }
-      } else if (cpuStreak >= SUSTAINED_MS) {
-        summary = {
-          tone: alertTone(cpu.percent, HIGH_CPU) || 'warn',
-          text: t('statusCpuHigh', { duration: formatDuration(cpuStreak, t) }),
-        }
-      } else if (gpuStreak >= SUSTAINED_MS) {
-        summary = {
-          tone: alertTone(lastGpuMax, HIGH_GPU) || 'warn',
-          text: t('statusGpuHigh', { duration: formatDuration(gpuStreak, t) }),
-        }
-      } else if (historySpan < SUSTAINED_MS) {
-        summary = { tone: 'idle', text: t('statusWarmup') }
-      } else if (hasUnavailable) {
-        summary = { tone: 'idle', text: t('statusPartial') }
       } else {
-        summary = { tone: 'ok', text: t('statusOk') }
+        const alerts = []
+        if (diskAlert) {
+          alerts.push({
+            tone: alertTone(worstDisk.percent, HIGH_DISK) || 'warn',
+            text: t('statusDiskLow', {
+              id: worstDisk.id || '—',
+              percent: formatPercent(worstDisk.percent),
+            }),
+          })
+        }
+        if (gpuTemperaturePeak !== null && gpuTemperaturePeak.value >= GPU_TEMP_WARN) {
+          alerts.push({
+            tone: alertTone(gpuTemperaturePeak.value, GPU_TEMP_WARN) || 'warn',
+            text: t('gpuTempHigh', {
+              name: gpuTemperaturePeak.label,
+              temp: trimFixed(gpuTemperaturePeak.value, 1),
+            }),
+          })
+        }
+        if (memoryStreak >= SUSTAINED_MS) {
+          alerts.push({
+            tone: alertTone(memory.percent, HIGH_MEMORY) || 'warn',
+            text: t('statusMemoryHigh', { duration: formatDuration(memoryStreak, t) }),
+          })
+        }
+        if (cpuStreak >= SUSTAINED_MS) {
+          alerts.push({
+            tone: alertTone(cpu.percent, HIGH_CPU) || 'warn',
+            text: t('statusCpuHigh', { duration: formatDuration(cpuStreak, t) }),
+          })
+        }
+        if (gpuStreak >= SUSTAINED_MS) {
+          alerts.push({
+            tone: alertTone(lastGpuMax, HIGH_GPU) || 'warn',
+            text: t('statusGpuHigh', { duration: formatDuration(gpuStreak, t) }),
+          })
+        }
+        if (gpuPowerPeak !== null && gpuPowerPeak.percent >= GPU_POWER_WARN) {
+          alerts.push({
+            tone: alertTone(gpuPowerPeak.percent, GPU_POWER_WARN) || 'warn',
+            text: t('gpuPowerHigh', {
+              name: gpuPowerPeak.label,
+              draw: trimFixed(gpuPowerPeak.powerW, 1),
+              limit: trimFixed(gpuPowerPeak.limitW, 1),
+            }),
+          })
+        }
+        const primary = alerts.find(item => item.tone === 'error') ?? alerts[0] ?? null
+        if (primary !== null) {
+          const more = alerts.length - 1
+          summary = more > 0
+            ? { ...primary, text: `${primary.text} · ${t('statusMoreAlerts', { count: more })}` }
+            : primary
+        } else if (historySpan < SUSTAINED_MS) summary = { tone: 'idle', text: t('statusWarmup') }
+        else if (hasUnavailable) summary = { tone: 'idle', text: t('statusPartial') }
+        else summary = { tone: 'ok', text: t('statusOk') }
       }
 
       const cpuValue = formatPercent(cpu.percent)
       const cpuModel = cpu.model || t('cpuUnknown')
       const cpuCores = t('coresDetail', { cores: cpu.cores ?? 0 })
+      const cpuPerCore = Array.isArray(cpu.perCore) ? cpu.perCore : []
       const cpuDetails = [cpuModel, cpuCores]
+      if (!hasPerCore) cpuDetails.push(t('perCoreUnavailable'))
       if (cpuPoints.length >= 2) {
         const stats = meanAndPeak(cpuPoints)
         cpuDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
@@ -706,6 +955,23 @@ window.__ModuleLoader__.load({
         total: formatBytes(memory.totalBytes),
       })
       const memoryDetails = [memoryDetail]
+      if (isFiniteNumber(memory.availableBytes)) {
+        memoryDetails.push(t('memoryAvailable', { available: formatBytes(memory.availableBytes) }))
+      }
+      if (isFiniteNumber(memory.cacheBytes)) {
+        memoryDetails.push(t('memoryCache', { cache: formatBytes(memory.cacheBytes) }))
+      }
+      if (isFiniteNumber(memory.committedBytes) && isFiniteNumber(memory.commitLimitBytes)) {
+        memoryDetails.push(t('memoryCommitted', {
+          committed: formatBytes(memory.committedBytes),
+          limit: formatBytes(memory.commitLimitBytes),
+        }))
+      }
+      if (!isFiniteNumber(memory.cacheBytes)
+        || !isFiniteNumber(memory.committedBytes)
+        || !isFiniteNumber(memory.commitLimitBytes)) {
+        memoryDetails.push(t('memoryExtendedUnavailable'))
+      }
       if (memoryPoints.length >= 2) {
         const stats = meanAndPeak(memoryPoints)
         memoryDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
@@ -730,6 +996,7 @@ window.__ModuleLoader__.load({
         percent: cpu.percent,
         details: cpuDetails,
         points: cpuPoints,
+        extra: cpuPerCore.length > 0 ? h(CoreBars, { values: cpuPerCore, t }) : undefined,
         tone: alertTone(cpu.percent, HIGH_CPU),
         open: isOpen('cpu'),
         onToggle: () => toggleMetric('cpu'),
@@ -766,6 +1033,17 @@ window.__ModuleLoader__.load({
           })
           const diskPoints = seriesFor(trendHistory, sample => sample.disks?.[disk.id])
           const diskDetails = disk.label ? [disk.label, diskDetail] : [diskDetail]
+          if (isFiniteNumber(disk.freeBytes)) {
+            diskDetails.push(t('diskFree', { free: formatBytes(disk.freeBytes) }))
+          }
+          if (isFiniteNumber(disk.readBps) && isFiniteNumber(disk.writeBps)) {
+            diskDetails.push(t('diskIo', {
+              read: formatRate(disk.readBps),
+              write: formatRate(disk.writeBps),
+            }))
+          } else {
+            diskDetails.push(t('diskIoUnavailable'))
+          }
           if (diskPoints.length >= 2) {
             const stats = meanAndPeak(diskPoints)
             diskDetails.push(t('trendStats', {
@@ -803,26 +1081,55 @@ window.__ModuleLoader__.load({
         }))
       } else {
         gpus.forEach((gpu, index) => {
+          const gpuLabel = gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu')
           const details = [gpu.name || t('gpu')]
           const parts = []
-          if (typeof gpu.percent !== 'number' || !Number.isFinite(gpu.percent)) {
+          if (!isFiniteNumber(gpu.percent)) {
             if (gpuState.error !== true) parts.push(t('gpuNoUsage'))
           }
-          if (typeof gpu.memoryUsedBytes === 'number' && Number.isFinite(gpu.memoryUsedBytes)
-            && typeof gpu.memoryTotalBytes === 'number' && Number.isFinite(gpu.memoryTotalBytes)) {
+          if (isFiniteNumber(gpu.memoryUsedBytes) && isFiniteNumber(gpu.memoryTotalBytes)) {
+            const vramPercent = gpu.memoryTotalBytes > 0
+              ? (gpu.memoryUsedBytes / gpu.memoryTotalBytes) * 100
+              : null
             parts.push(t('vram', {
+              percent: formatPercent(vramPercent),
               used: formatBytes(gpu.memoryUsedBytes),
               total: formatBytes(gpu.memoryTotalBytes),
             }))
           }
-          if (typeof gpu.temperatureC === 'number' && Number.isFinite(gpu.temperatureC)) {
+          if (isFiniteNumber(gpu.temperatureC)) {
             parts.push(`${trimFixed(gpu.temperatureC, 1)}°C`)
           }
-          if (typeof gpu.powerW === 'number' && Number.isFinite(gpu.powerW)) {
+          if (isFiniteNumber(gpu.powerW)) {
             parts.push(`${trimFixed(gpu.powerW, 1)} W`)
           }
           if (parts.length > 0) details.push(parts.join(' · '))
+          if (isFiniteNumber(gpu.temperatureC) && gpu.temperatureC >= GPU_TEMP_WARN) {
+            details.push({
+              text: t('gpuTempHigh', { name: gpuLabel, temp: trimFixed(gpu.temperatureC, 1) }),
+              tone: alertTone(gpu.temperatureC, GPU_TEMP_WARN) || 'warn',
+            })
+          }
+          if (isFiniteNumber(gpu.powerW) && isFiniteNumber(gpu.powerLimitW) && gpu.powerLimitW > 0) {
+            const powerPercent = (gpu.powerW / gpu.powerLimitW) * 100
+            if (powerPercent >= GPU_POWER_WARN) {
+              details.push({
+                text: t('gpuPowerHigh', {
+                  name: gpuLabel,
+                  draw: trimFixed(gpu.powerW, 1),
+                  limit: trimFixed(gpu.powerLimitW, 1),
+                }),
+                tone: alertTone(powerPercent, GPU_POWER_WARN) || 'warn',
+              })
+            }
+          }
           if (gpuState.error === true) details.push(t('gpuReadFailed'))
+          if (isFiniteNumber(gpu.percent)
+            && (!isFiniteNumber(gpu.temperatureC)
+              || !isFiniteNumber(gpu.powerW)
+              || !isFiniteNumber(gpu.powerLimitW))) {
+            details.push(t('gpuDetailUnavailable'))
+          }
           const gpuPoints = seriesFor(trendHistory, sample => sample.gpus?.[index])
           if (gpuPoints.length >= 2) {
             const stats = meanAndPeak(gpuPoints)
@@ -836,7 +1143,7 @@ window.__ModuleLoader__.load({
           sections.push(h(Metric, {
             key: `gpu-${index}`,
             metricKey: `gpu-${index}`,
-            label: gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu'),
+            label: gpuLabel,
             value: formatPercent(gpu.percent),
             percent: gpu.percent,
             details,
@@ -865,6 +1172,11 @@ window.__ModuleLoader__.load({
       } else {
         networkValue = t('sampling')
         networkDetails = [t('networkSubtitle')]
+      }
+      if (supportedNetwork && !networkError) {
+        const interfaceDetails = networkInterfaceDetails(network.interfaces, network.defaultInterface, t)
+        if (interfaceDetails.length === 0) networkDetails.push(t('networkInterfacesUnavailable'))
+        else networkDetails.push(...interfaceDetails)
       }
       if (supportedNetwork && !networkError && hasNetworkReading) {
         const downStats = downPoints.length >= 2 ? meanAndPeak(downPoints) : null
@@ -916,15 +1228,20 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        const snapshotStore = createSnapshotStore()
+        ctx.effect(() => () => snapshotStore.stop(), 'system-monitor: shared snapshot sampler')
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'system-monitor: dictionaries')
         const labelText = ctx.locale.bind(NS)
+        function SystemMonitorPanelWithStore(props) {
+          return SystemMonitorPanel({ ...props, snapshotStore })
+        }
         ctx.slots.inject('conversation.session.panel.section', () => ctx.slots.register({
           name: 'conversation.session.panel.section',
           id: 'system-monitor',
           order: 50,
           label: () => labelText('title'),
           locale: NS,
-        }, SystemMonitorPanel))
+        }, SystemMonitorPanelWithStore))
       },
     }
   },

@@ -6,15 +6,16 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 
 ## 功能
 
-- CPU 使用率、处理器型号与逻辑核心数
-- 内存使用率、已用 / 总容量
-- 每个固定盘的盘符、卷标、使用率、已用 / 总容量
-- 每块 GPU 的使用率、名称、显存、温度和功耗
-- 实时下载 / 上传速度，并标明所有网络接口合计
+- CPU 使用率、处理器型号、逻辑核心数与每核占用迷你柱状图
+- 内存使用率、已用 / 总容量，以及 Windows 上的可用、缓存和提交量
+- 每个固定盘的盘符、卷标、使用率、已用 / 总容量、剩余空间，以及 Windows 上的读写速度
+- 每块 GPU 的使用率、名称、显存占比、显存、温度、功耗与功耗上限；高温或接近功耗上限时提示
+- 实时下载 / 上传速度，标明所有网络接口合计，并显示默认接口与各接口速率（Windows / Linux）
 - 每 2 秒自动刷新，带加载、不可用与数据过期提示
 - 每项带最近 60 秒的趋势 sparkline；展开后显示趋势平均值和峰值
 - 顶部状态结论：运行正常、观察趋势中，或持续高负载 / 磁盘空间不足提醒
 - 默认紧凑显示，点击任意指标行展开使用率条、详细数据和趋势统计
+- 同一 DSH 窗口内跨会话共享：轮询、趋势历史与展开状态只维护一份，切换会话不会重新开始
 
 ## 安装
 
@@ -58,6 +59,8 @@ dsh plugin add ./dsh-session-system-monitor
 4. 每个指标默认只显示一行（标签、当前值、60 秒趋势和展开箭头）；点这一行可展开 / 收起详情。
 5. 可以点击分区标题行折叠或展开整个分区；分区也支持拖拽调整顺序。
 
+系统监控的入口仍由每个会话的会话面板承载（DSH 的 `conversation.session.panel.section` 槽位是 session 作用域）。但在同一 DSH 窗口内，后台轮询、趋势历史和展开状态是共享的：切换会话不会重新累计；刷新页面或重启 DSH 才会重新开始。
+
 ### English quick start
 
 Open a session, click the Session panel button in the conversation header, and find the **System monitor** section. To install after publishing, search for `dsh-session-system-monitor` under **Plugins → Discover**, or run `dsh plugin add dsh-session-system-monitor`.
@@ -65,9 +68,10 @@ Open a session, click the Session panel button in the conversation header, and f
 ## 数据来源
 
 - Host 每 1.5 秒在本机采样一次；界面每 2 秒读取最新快照。
-- CPU 与内存来自 `node:os`；磁盘容量来自 Node 的 `statfs`。
-- Windows 上通过 `nvidia-smi` 读取 GPU 的使用率、显存、温度与功耗；没有 `nvidia-smi` 时只显示通过 WMI 检测到的显卡名称。
-- Windows 网速是 `Get-NetAdapterStatistics` 中所有网络接口的合计速率；Linux 读取 `/proc/net/dev`。其他平台暂无网络速率数据。
+- CPU 与内存来自 `node:os`；磁盘容量来自 Node 的 `statfs`。每核使用率由 `os.cpus()` 的逐核 tick 差值计算。
+- Windows 上通过 `nvidia-smi` 读取 GPU 的使用率、显存、温度、功耗与功耗上限；没有 `nvidia-smi` 时只显示通过 WMI 检测到的显卡名称。
+- Windows 的内存缓存 / 提交量与每盘读写速度来自固定的 .NET 性能计数器（`Memory`、`LogicalDisk`）；其他平台不显示这些字段。
+- Windows 网速来自 `Get-NetAdapterStatistics` 的每网卡累计收发字节；默认接口通过 `Get-NetRoute` 的 IPv4 默认路由确定。Linux 读取 `/proc/net/dev` 与 `/proc/net/route`。其他平台暂无网络速率数据。
 - 磁盘列表在 Windows 上仅包含固定盘（`DriveType=3`）；其他平台显示 `/`。
 - 所有采样都在本机完成，不发送到网络。快照接口要求已认证的 owner 会话，其他访问者会收到 403。
 
@@ -75,12 +79,13 @@ Open a session, click the Session panel button in the conversation header, and f
 
 - 首个真实快照准备好之前分区显示“正在读取”；GPU 检测在后台进行，不阻塞 CPU、内存和磁盘首次显示。
 - 网络或 GPU 子采样失败时会清除旧读数并显示“不可用” / “—”，下个采样周期自动重试。
-- Windows 网速辅助进程超过 6 秒没有新输出时会被判为卡住，插件会清除旧速率并自动重启它。
+- Windows 采样辅助进程启动超过 15 秒仍无输出，或首条数据后超过 6 秒没有新输出，会被判为卡住；插件会清除旧值并自动重启它。
 - 正常时分区底部显示“实时 · 每 2 秒刷新”；快照过期或请求失败时顶部状态行改为“数据未更新，正在重试”，底部刷新提示隐藏。
 - 顶部状态行在刚打开面板、趋势不足约 30 秒时显示“观察趋势中…”；之后没有持续异常时显示“运行正常”。
-- 若存在没有可用读数的指标（例如没有 GPU 使用率、网速不支持或采样报错），状态行会显示“部分指标不可用”，不会宣称全部正常。
+- 若任何指标或扩展细项（每核占用、内存缓存 / 提交、磁盘读写、GPU 温度 / 功耗、网卡明细）尚无读数，状态行会显示“部分指标不可用”，相应展开项也会显示“暂不可用”，不会宣称全部正常。系统刚启动时这些 Windows 扩展字段可能在首条快照后几秒内补齐。
 - 持续高负载阈值目前固定：CPU ≥ 85%、内存 ≥ 90%、GPU ≥ 90% 连续约 30 秒；磁盘已用 ≥ 90% 会立即提示。达到阈值的指标显示为警告色，达到阈值 + 5 个百分点时显示为错误色。
-- 趋势图取最近约 60 秒；用于判断持续告警时长的历史最多保留约 10 分钟。全部只保存在当前页面内存中，刷新、关闭并重新打开面板后会重新累计；不会写入磁盘，也不会改动 Host 快照接口。
+- GPU 温度 ≥ 85°C 时提示，≥ 90°C 时为错误色；功耗达到功耗上限的 95% 时提示，≥ 100% 时为错误色。没有实时 NVIDIA 读数的显卡不会显示这些提示。
+- 趋势图取最近约 60 秒；用于判断持续告警时长的历史最多保留约 10 分钟。Host 采样只实例化一份，页面轮询、历史和展开状态在同一 DSH 窗口内跨会话共享；刷新页面或重启 DSH 后会重新开始。不会写入磁盘，也不会改动 Host 快照接口。
 - 每块磁盘 / 每块 GPU 分别绘制趋势；网络趋势线使用下载 + 上传合计速率，展开后可看到下载与上传各自的均值 / 峰值。
 - 非 NVIDIA 显卡没有实时利用率，只显示名称。
 - 网速是所有网卡（含虚拟网卡）的合计值，因此隧道或虚拟交换机流量可能被重复计入。
@@ -96,13 +101,21 @@ Open a session, click the Session panel button in the conversation header, and f
   "ts": 0,
   "ready": true,
   "stale": false,
-  "cpu": { "model": "", "cores": 16, "percent": 12.3 },
-  "memory": { "totalBytes": 0, "usedBytes": 0, "freeBytes": 0, "percent": 0 },
-  "disks": [],
-  "gpu": { "source": "nvidia-smi", "gpus": [], "error": false },
-  "network": { "downBps": null, "upBps": null, "supported": true, "error": false }
+  "cpu": { "model": "", "cores": 16, "percent": 12.3, "perCore": [] },
+  "memory": {
+    "totalBytes": 0, "usedBytes": 0, "freeBytes": 0, "percent": 0,
+    "availableBytes": 0, "cacheBytes": null, "committedBytes": null, "commitLimitBytes": null
+  },
+  "disks": [{ "id": "C:", "readBps": null, "writeBps": null }],
+  "gpu": { "source": "nvidia-smi", "gpus": [{ "powerLimitW": null }], "error": false },
+  "network": {
+    "downBps": null, "upBps": null, "supported": true, "error": false,
+    "defaultInterface": null, "interfaces": []
+  }
 }
 ```
+
+`disks[]` 还包含标签、容量与使用率；`gpu.gpus[]` 还包含名称、使用率、显存、温度与功耗；`network.interfaces[]` 每项为 `{ "name", "downBps", "upBps" }`。`readBps` / `writeBps`、`cacheBytes`、`committedBytes`、`commitLimitBytes` 与 `powerLimitW` 在不支持的平台上为 `null`。
 
 ## 开发与测试
 

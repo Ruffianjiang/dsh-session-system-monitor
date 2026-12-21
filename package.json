@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-system-monitor",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "System monitor section for the DeepSeek Harness Session panel: live CPU, memory, disks, GPU, and network speed.",
   "license": "MIT",

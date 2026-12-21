@@ -5,11 +5,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import {
   SystemMonitor,
+  cpuCoreTimes,
   cpuTimes,
   cpuUsage,
   emptySnapshot,
+  parseProcNetDevInterfaces,
+  parseProcNetRoute,
   parseNvidiaSmi,
   parseProcNetDev,
+  perCoreCpuUsage,
 } from '../lib/monitor.js'
 import { apply } from '../index.js'
 
@@ -169,10 +173,23 @@ test('CPU delta arithmetic handles busy, idle, and empty intervals', () => {
   assert.equal(cpuUsage({ idle: 100, total: 200 }, { idle: 250, total: 300 }), 0)
 })
 
+test('per-core CPU deltas return individual busy percentages', () => {
+  const cpus = [
+    { times: { user: 10, nice: 0, sys: 0, irq: 0, idle: 90 } },
+    { times: { user: 30, nice: 0, sys: 0, irq: 0, idle: 70 } },
+  ]
+  assert.deepEqual(cpuCoreTimes(cpus), [{ idle: 90, total: 100 }, { idle: 70, total: 100 }])
+  assert.deepEqual(perCoreCpuUsage(
+    [{ idle: 90, total: 100 }, { idle: 80, total: 100 }],
+    [{ idle: 100, total: 200 }, { idle: 100, total: 150 }],
+  ), [90, 60])
+  assert.deepEqual(perCoreCpuUsage([{ idle: 50, total: 100 }], [{ idle: 50, total: 100 }]), [null])
+})
+
 test('nvidia-smi CSV parsing converts MiB and tolerates unavailable fields', () => {
   const parsed = parseNvidiaSmi([
-    'NVIDIA GeForce RTX 3070 Ti, 20, 1896, 8192, 35.5, 57.17',
-    'NVIDIA Test GPU, [N/A], 100, 4096, 42, [N/A]',
+    'NVIDIA GeForce RTX 3070 Ti, 20, 1896, 8192, 35.5, 57.17, 220',
+    'NVIDIA Test GPU, [N/A], 100, 4096, 42, [N/A], [N/A]',
   ].join('\n'))
   assert.equal(parsed.length, 2)
   assert.deepEqual(parsed[0], {
@@ -182,9 +199,11 @@ test('nvidia-smi CSV parsing converts MiB and tolerates unavailable fields', () 
     memoryTotalBytes: 8192 * 1024 * 1024,
     temperatureC: 35.5,
     powerW: 57.2,
+    powerLimitW: 220,
   })
   assert.equal(parsed[1].percent, null)
   assert.equal(parsed[1].powerW, null)
+  assert.equal(parsed[1].powerLimitW, null)
   assert.equal(parsed[1].memoryTotalBytes, 4096 * 1024 * 1024)
 })
 
@@ -197,12 +216,27 @@ test('Linux /proc/net/dev parsing skips loopback and sums rx/tx bytes', () => {
     ' wlan0: 2000 11 0 0 0 0 0 0 600 21 0 0 0 0 0 0',
   ].join('\n')
   assert.deepEqual(parseProcNetDev(sample), { rx: 3000, tx: 1100 })
+  assert.deepEqual(parseProcNetDevInterfaces(sample), [
+    { name: 'eth0', rx: 1000, tx: 500 },
+    { name: 'wlan0', rx: 2000, tx: 600 },
+  ])
+})
+
+test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () => {
+  const route = [
+    'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT',
+    'eth0\t00000000\t0102A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0',
+    'wlan0\t00000000\t0102A8C0\t0003\t0\t0\t50\t00000000\t0\t0\t0',
+    'eth0\t0002A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0',
+  ].join('\n')
+  assert.equal(parseProcNetRoute(route), 'wlan0')
+  assert.equal(parseProcNetRoute('Iface Destination Gateway Flags RefCnt Use Metric Mask\n'), null)
 })
 
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.1.0')
+  assert.equal(pkg.version, '1.2.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -298,9 +332,27 @@ test('client factory registers the Session panel section and matching zh/en dict
     ts: Date.now(),
     ready: true,
     stale: false,
-    cpu: { model: 'Test CPU', cores: 8, percent: 25 },
-    memory: { totalBytes: 16 * 1024 ** 3, usedBytes: 8 * 1024 ** 3, freeBytes: 8 * 1024 ** 3, percent: 50 },
-    disks: [{ id: 'C:', label: 'System', totalBytes: 100 * 1024 ** 3, usedBytes: 40 * 1024 ** 3, freeBytes: 60 * 1024 ** 3, percent: 40 }],
+    cpu: { model: 'Test CPU', cores: 8, percent: 25, perCore: [25, 10, 45, 5, 60, 20, 15, 30] },
+    memory: {
+      totalBytes: 16 * 1024 ** 3,
+      usedBytes: 8 * 1024 ** 3,
+      freeBytes: 8 * 1024 ** 3,
+      percent: 50,
+      availableBytes: 8 * 1024 ** 3,
+      cacheBytes: 2 * 1024 ** 3,
+      committedBytes: 9 * 1024 ** 3,
+      commitLimitBytes: 24 * 1024 ** 3,
+    },
+    disks: [{
+      id: 'C:',
+      label: 'System',
+      totalBytes: 100 * 1024 ** 3,
+      usedBytes: 40 * 1024 ** 3,
+      freeBytes: 60 * 1024 ** 3,
+      percent: 40,
+      readBps: 2048,
+      writeBps: 4096,
+    }],
     gpu: {
       source: 'nvidia-smi',
       error: false,
@@ -311,9 +363,20 @@ test('client factory registers the Session panel section and matching zh/en dict
         memoryTotalBytes: 8 * 1024 ** 3,
         temperatureC: 42,
         powerW: 20,
+        powerLimitW: 300,
       }],
     },
-    network: { downBps: 1200, upBps: 300, supported: true, error: false },
+    network: {
+      downBps: 1200,
+      upBps: 300,
+      supported: true,
+      error: false,
+      defaultInterface: 'Test LAN',
+      interfaces: [
+        { name: 'Test LAN', downBps: 1000, upBps: 200 },
+        { name: 'Test VPN', downBps: 200, upBps: 100 },
+      ],
+    },
   }
   let fetchCalls = []
   const previousFetch = globalThis.fetch
@@ -322,7 +385,14 @@ test('client factory registers the Session panel section and matching zh/en dict
     return { ok: true, status: 200, async json() { return responseData } }
   }
   try {
-    const Component = registration.component
+    let Component = registration.component
+    function restartClient() {
+      harness.cleanup()
+      harness.reset()
+      for (const cleanup of cleanups.splice(0)) cleanup()
+      plugin.apply(ctx)
+      Component = registration.component
+    }
     const loadingTree = harness.render(Component, { t })
     const loadingView = harness.collect(harness.expand(loadingTree))
     assert.match(loadingView.text.join(' '), /Reading system stats/)
@@ -357,21 +427,38 @@ test('client factory registers the Session panel section and matching zh/en dict
     for (const button of buttons) button.props.onClick()
     const openedTree = harness.render(Component, { t })
     const openedNodes = harness.expand(openedTree)
-    const openedText = harness.collect(openedNodes).text.join(' ')
+    const openedView = harness.collect(openedNodes)
+    const openedText = openedView.text.join(' ')
     assert.match(openedText, /Test CPU/)
     assert.match(openedText, /8 logical cores/)
+    assert.match(openedText, /Per-core usage/)
     assert.match(openedText, /8 GB used of 16 GB/)
+    assert.match(openedText, /Available 8 GB/)
+    assert.match(openedText, /Cached 2 GB/)
+    assert.match(openedText, /Committed 9 GB \/ 24 GB/)
     assert.match(openedText, /System/)
     assert.match(openedText, /40 GB used of 100 GB/)
+    assert.match(openedText, /Free 60 GB/)
+    assert.match(openedText, /Read 2 KB\/s · write 4 KB\/s/)
     assert.match(openedText, /Test GPU/)
-    assert.match(openedText, /VRAM 2 GB of 8 GB · 42°C · 20 W/)
+    assert.match(openedText, /VRAM 25% · 2 GB \/ 8 GB · 42°C · 20 W/)
     assert.match(openedText, /All network interfaces combined/)
+    assert.match(openedText, /Test LAN \(default\): ↓ 1000 B\/s ↑ 200 B\/s/)
+    assert.match(openedText, /Test VPN: ↓ 200 B\/s ↑ 100 B\/s/)
     assert.match(openedText, /Collecting trend…/)
+    assert.ok(openedView.labels.includes('Core 1: 25%'))
+    assert.ok(openedView.labels.includes('Core 8: 30%'))
     buttons = collectNodes(openedNodes, node => node.type === 'button')
     assert.ok(buttons.every(button => button.props['aria-expanded'] === true))
 
     harness.cleanup()
     harness.reset()
+    const retainedTree = harness.render(Component, { t })
+    const retainedText = harness.collect(harness.expand(retainedTree)).text.join(' ')
+    assert.match(retainedText, /25%/)
+    assert.match(retainedText, /All network interfaces combined/)
+    assert.doesNotMatch(retainedText, /Reading system stats/)
+    restartClient()
     globalThis.fetch = async () => ({
       ok: true,
       status: 200,
@@ -384,8 +471,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(pendingView.text.join(' '), /Reading system stats/)
     assert.doesNotMatch(pendingView.text.join(' '), /25%/)
 
-    harness.cleanup()
-    harness.reset()
+    restartClient()
     globalThis.fetch = async () => ({
       ok: true,
       status: 200,
@@ -409,8 +495,41 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(degradedText, /Network speed is temporarily unavailable/)
     assert.match(degradedText, /Live GPU readings are temporarily unavailable/)
 
-    harness.cleanup()
-    harness.reset()
+    restartClient()
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          ...responseData,
+          gpu: {
+            ...responseData.gpu,
+            gpus: [{
+              ...responseData.gpu.gpus[0],
+              temperatureC: 90,
+              powerW: 99,
+              powerLimitW: 100,
+            }],
+          },
+        }
+      },
+    })
+    harness.render(Component, { t })
+    await sleep(5)
+    const hotTree = harness.render(Component, { t })
+    const hotNodes = harness.expand(hotTree)
+    const hotSummary = harness.collect(hotNodes).text.join(' ')
+    assert.match(hotSummary, /GPU temperature high \(90°C\)/)
+    assert.match(hotSummary, /1 more/)
+    const hotGpuButton = collectNodes(hotNodes, node => node.type === 'button')
+      .find(button => button.props['data-metric'] === 'gpu-0')
+    assert.ok(hotGpuButton)
+    hotGpuButton.props.onClick()
+    const hotOpenedText = harness.collect(harness.expand(harness.render(Component, { t }))).text.join(' ')
+    assert.match(hotOpenedText, /GPU power near or at limit \(99 W \/ 100 W\)/)
+    assert.match(hotOpenedText, /VRAM 25% · 2 GB \/ 8 GB/)
+
+    restartClient()
     const originalDateNow = Date.now
     const originalSetTimeout = globalThis.setTimeout
     let fakeNow = 1_800_000_000_000
@@ -511,15 +630,28 @@ test('host snapshot route is exact, owner-only, no-store, and returns live metri
   assert.equal(payload.stale, false)
   assert.ok(payload.cpu.cores > 0)
   assert.equal(typeof payload.cpu.percent, 'number')
+  assert.ok(Array.isArray(payload.cpu.perCore))
+  assert.equal(payload.cpu.perCore.length, payload.cpu.cores)
+  assert.ok(payload.cpu.perCore.every(value => value === null
+    || (typeof value === 'number' && value >= 0 && value <= 100)))
   assert.ok(payload.memory.totalBytes > 0)
   assert.equal(typeof payload.memory.percent, 'number')
+  assert.equal(typeof payload.memory.availableBytes, 'number')
+  assert.ok('cacheBytes' in payload.memory)
+  assert.ok('committedBytes' in payload.memory)
+  assert.ok('commitLimitBytes' in payload.memory)
   assert.ok(Array.isArray(payload.disks))
   assert.ok(payload.disks.length > 0)
   assert.ok(payload.disks[0].totalBytes > 0)
   assert.ok(payload.disks[0].percent >= 0 && payload.disks[0].percent <= 100)
+  assert.ok('readBps' in payload.disks[0])
+  assert.ok('writeBps' in payload.disks[0])
   assert.equal(payload.network.supported, process.platform === 'win32' || process.platform === 'linux')
   assert.equal(payload.network.error, false)
+  assert.ok(Array.isArray(payload.network.interfaces))
+  assert.ok('defaultInterface' in payload.network)
   assert.ok(payload.gpu && Array.isArray(payload.gpu.gpus))
+  if (payload.gpu.gpus.length > 0) assert.ok('powerLimitW' in payload.gpu.gpus[0])
 
   host.dispose()
   assert.equal(route.disposed, true)
@@ -534,9 +666,13 @@ test('a monitor still preparing returns an unready snapshot instead of fake zero
   assert.equal(pending.ts, 0)
   assert.equal(pending.gpu.source, 'loading')
   assert.equal(pending.cpu.percent, null)
+  assert.equal(pending.cpu.perCore, null)
+  assert.equal(pending.memory.availableBytes, null)
   const empty = emptySnapshot()
   assert.equal(empty.ready, false)
   assert.equal(empty.network.error, false)
+  assert.equal(empty.network.defaultInterface, null)
+  assert.deepEqual(empty.network.interfaces, [])
 })
 
 test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, async t => {
@@ -547,6 +683,8 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
   assert.equal(typeof first.ts, 'number')
   assert.ok(first.cpu.cores > 0)
   assert.equal(typeof first.cpu.percent, 'number')
+  assert.ok(Array.isArray(first.cpu.perCore))
+  assert.equal(first.cpu.perCore.length, first.cpu.cores)
   assert.ok(first.memory.totalBytes > 0)
   assert.ok(first.disks.length > 0)
 
@@ -562,6 +700,22 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     assert.equal(typeof latest.network.upBps, 'number')
     assert.ok(latest.network.downBps >= 0)
     assert.ok(latest.network.upBps >= 0)
+    assert.ok(latest.network.interfaces.length > 0)
+    assert.ok(latest.network.interfaces.every(iface => typeof iface.name === 'string' && iface.name.length > 0))
+    assert.ok(latest.network.interfaces.some(iface => typeof iface.downBps === 'number'))
+  }
+  assert.ok(Array.isArray(latest.cpu.perCore))
+  assert.equal(latest.cpu.perCore.length, latest.cpu.cores)
+  assert.ok(latest.cpu.perCore.every(value => value === null
+    || (typeof value === 'number' && value >= 0 && value <= 100)))
+  if (process.platform === 'win32') {
+    assert.equal(typeof latest.memory.cacheBytes, 'number')
+    assert.equal(typeof latest.memory.committedBytes, 'number')
+    assert.equal(typeof latest.memory.commitLimitBytes, 'number')
+    assert.ok(latest.disks.some(disk => typeof disk.readBps === 'number'))
+    assert.ok(latest.disks.some(disk => typeof disk.writeBps === 'number'))
+    assert.equal(typeof latest.network.defaultInterface, 'string')
+    assert.ok(latest.network.defaultInterface.length > 0)
   }
   assert.ok(latest.ts > first.ts)
   assert.ok(latest.cpu.percent >= 0 && latest.cpu.percent <= 100)
@@ -572,9 +726,16 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     ts: latest.ts,
     cpu: latest.cpu,
     memoryPercent: latest.memory.percent,
-    disks: latest.disks.map(disk => ({ id: disk.id, label: disk.label, percent: disk.percent })),
+    disks: latest.disks.map(disk => ({
+      id: disk.id,
+      label: disk.label,
+      percent: disk.percent,
+      readBps: disk.readBps,
+      writeBps: disk.writeBps,
+    })),
     gpu: latest.gpu,
     network: latest.network,
+    memory: latest.memory,
   }))
 
   const stoppedAt = monitor.latest.ts
