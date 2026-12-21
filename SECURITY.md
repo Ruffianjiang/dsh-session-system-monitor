@@ -10,22 +10,23 @@ DSH.SO 的静态扫描器可能报告一条 Warning：
 
 ### 实际执行的命令
 
-- **Windows 性能采样**：`lib/monitor.js` 开头的 `WINDOWS_NETWORK_SCRIPT` 是固定脚本，调用 `Get-NetAdapterStatistics` 读取每块网卡的累计收发字节，调用 `Get-NetRoute` 读取默认接口，并通过 .NET `PerformanceCounter` 读取 `Memory` 的可用 / 缓存 / 提交指标和 `LogicalDisk` 的每盘读写速度。它通过 `spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })` 启动。`encoded` 只是这个固定脚本的 UTF-16LE/base64 编码形式，脚本原文就在同一文件中。
-- **GPU**：`execFile('nvidia-smi', ['--query-gpu=...', '--format=csv,noheader,nounits'])` 读取使用率、显存、温度、功耗与功耗上限。
+- **Windows 性能采样**：`lib/monitor.js` 开头的 `WINDOWS_NETWORK_SCRIPT` 是固定脚本，调用 `Get-NetAdapterStatistics` 读取每块网卡的累计收发字节，调用 `Get-NetRoute` 读取默认接口，并通过 .NET `PerformanceCounter` 读取 `Memory` 的可用 / 缓存 / 提交指标、`LogicalDisk` 的每盘读写速度和 `Energy Meter` 的 CPU 封装能量 / 功率；它还用 .NET `Process.GetProcesses()` 读取进程名、PID、CPU 时间差值和工作集，生成 Top 3 进程。它通过 `spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })` 启动。`encoded` 只是这个固定脚本的 UTF-16LE/base64 编码形式，脚本原文就在同一文件中。
+- **GPU 累计能量**：同一固定 PowerShell 脚本用内嵌的固定 C# 代码（`Add-Type`）P/Invoke 本机 `nvml.dll` 的 `nvmlDeviceGetTotalEnergyConsumption`（只读），把各 GPU 自驱动加载以来的累计能量相加；不加载外部源码，不写系统。
+- **GPU 瞬时读数**：`execFile('nvidia-smi', ['--query-gpu=...', '--format=csv,noheader,nounits'])` 读取使用率、显存、温度、功耗与功耗上限。
 - **磁盘与显卡名称**：使用参数固定的 PowerShell/CIM 查询；没有 `nvidia-smi` 时用固定查询检测显卡名称。
 
 ### 边界与防护
 
-- 不接收浏览器请求参数，不拼接外部输入，不启用 shell。
+- 不接收任意浏览器参数，不拼接外部输入，不启用 shell；重置接口只接受固定的 `x-dsh-system-monitor: reset` 意图头。
 - 没有第三方依赖；不使用远程脚本。
 - 所有采样只在本机进行；插件本身不向外发送数据。
-- 唯一的 HTTP 接口是 `GET /system-monitor/snapshot`，要求已认证的 owner 会话，非 owner 返回 403。
+- 只有两个 HTTP 接口：`GET /system-monitor/snapshot` 与 `POST /system-monitor/reset`；都要求已认证的 owner 会话，非 owner 返回 403。重置接口还需要固定的 `x-dsh-system-monitor: reset` 请求头，它只修改插件内存中的 CPU+GPU 能耗基线，不写文件、不执行命令。
 - Windows 采样辅助进程在插件停用时结束；启动超过 15 秒仍无输出，或首条数据后超过 6 秒没有新输出，会被看门狗终止并自动重启。GPU/网速子采样失败时会清空旧值并显示不可用。
 
 ### 如何核对
 
 - [`lib/monitor.js`](lib/monitor.js)：Windows 采样脚本在文件开头，子进程调用在 `startWindowsNetwork` 中，`nvidia-smi` 与 PowerShell 的 `execFile` 调用也在该文件内。
-- [`index.js`](index.js)：owner 鉴权与只读快照路由。
+- [`index.js`](index.js)：owner 鉴权、快照路由与带意图头的重置路由。
 - [`test/monitor.test.mjs`](test/monitor.test.mjs)：覆盖路由鉴权、实时采样与清理。
 
 如果发现安全问题，请先通过 GitHub 仓库的私有渠道联系维护者；不要在公开 Issue 中粘贴凭据或敏感细节。

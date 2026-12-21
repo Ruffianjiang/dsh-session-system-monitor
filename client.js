@@ -6,6 +6,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'system-monitor'
     const SNAPSHOT_ROUTE = 'system-monitor/snapshot'
+    const RESET_ROUTE = 'system-monitor/reset'
     const POLL_MS = 2000
     const FETCH_TIMEOUT_MS = 8000
     const TREND_WINDOW_MS = 60_000
@@ -82,6 +83,40 @@ window.__ModuleLoader__.load({
       diskIoUnavailable: '读写速度暂不可用',
       gpuDetailUnavailable: '温度 / 功耗读数不可用',
       networkInterfacesUnavailable: '网卡明细暂不可用',
+      topCpuTitle: 'CPU 占用前 3（占全部逻辑核心）',
+      topMemoryTitle: '内存占用前 3（工作集）',
+      topCpuProcess: '#{rank} {name}（{pid}） · CPU {cpu} · {memory}',
+      topMemoryProcess: '#{rank} {name}（{pid}） · {memory} · CPU {cpu}',
+      processUnavailable: '进程排行仅支持 Windows',
+      processCpuCollecting: '正在采样 CPU 进程…',
+      processMemoryCollecting: '正在采样内存进程…',
+      energy: '能耗（非整机）',
+      energyCombined: 'CPU+GPU 能耗（非整机）',
+      energyCpuOnly: 'CPU 能耗（非整机）',
+      energyGpuOnly: 'GPU 能耗（非整机）',
+      energyScope: 'CPU 封装（RAPL）+ NVIDIA GPU（NVML）实测合计；不是整机功耗（不含内存、主板、硬盘、风扇与电源损耗）；重置基线只在本次 DSH 运行中保留',
+      energyTotalShort: '累计 {value}',
+      energyResetShort: '自重置 {value}',
+      energyCpuLine: 'CPU 封装（自开机）{value}',
+      energyGpuLine: 'GPU（自驱动加载）{value}',
+      energyCombinedLine: 'CPU+GPU 合计 {value}',
+      energySinceReset: '自上次重置 {value}',
+      energyPower: '当前 CPU 封装功率 {value}',
+      energyResetAt: '重置时间：{time}',
+      energyUnavailable: '未检测到 CPU / GPU 累计能量计数器',
+      energyCpuUnavailable: 'CPU 封装能量计数器不可用',
+      energyGpuUnavailable: 'GPU 累计能量不可用（需要 NVIDIA Volta 或更新）',
+      energyGpuPartial: 'GPU 能量只覆盖 {supported}/{total} 块显卡',
+      powerTrendsTitle: '60 秒功耗 / 耗电趋势',
+      powerTrendEnergy: '累计耗电',
+      powerTrendTotal: '总功耗（CPU+GPU）',
+      powerTrendCpu: 'CPU 实时功耗',
+      powerTrendGpu: 'GPU 实时功耗',
+      reset: '重置统计',
+      resetting: '重置中…',
+      resetDone: '已重置',
+      resetFailed: '重置失败，请重试',
+      resetTitle: '清空趋势历史并重置 CPU 封装能耗基线；当前窗口内所有会话共享；不会清零硬件计数器',
     }
 
     const en = {
@@ -146,6 +181,40 @@ window.__ModuleLoader__.load({
       diskIoUnavailable: 'Read / write speed unavailable',
       gpuDetailUnavailable: 'Temperature / power readings unavailable',
       networkInterfacesUnavailable: 'Per-interface details unavailable',
+      topCpuTitle: 'Top 3 CPU (% of all logical cores)',
+      topMemoryTitle: 'Top 3 memory (working set)',
+      topCpuProcess: '#{rank} {name} ({pid}) · CPU {cpu} · {memory}',
+      topMemoryProcess: '#{rank} {name} ({pid}) · {memory} · CPU {cpu}',
+      processUnavailable: 'Process ranking is only available on Windows',
+      processCpuCollecting: 'Sampling CPU processes…',
+      processMemoryCollecting: 'Sampling memory processes…',
+      energy: 'Energy (not whole PC)',
+      energyCombined: 'CPU+GPU energy (not whole PC)',
+      energyCpuOnly: 'CPU energy (not whole PC)',
+      energyGpuOnly: 'GPU energy (not whole PC)',
+      energyScope: 'Measured CPU package (RAPL) + NVIDIA GPU (NVML) combined energy; not whole-machine power (excludes RAM, board, storage, fans and PSU losses); the reset baseline lasts only for this DSH run',
+      energyTotalShort: 'Total {value}',
+      energyResetShort: 'Reset {value}',
+      energyCpuLine: 'CPU package (since boot) {value}',
+      energyGpuLine: 'GPU (since driver load) {value}',
+      energyCombinedLine: 'CPU+GPU combined {value}',
+      energySinceReset: 'Since last reset {value}',
+      energyPower: 'Current CPU package power {value}',
+      energyResetAt: 'Reset at {time}',
+      energyUnavailable: 'No CPU or GPU cumulative energy counter detected',
+      energyCpuUnavailable: 'CPU package energy counter unavailable',
+      energyGpuUnavailable: 'GPU cumulative energy unavailable (requires NVIDIA Volta or newer)',
+      energyGpuPartial: 'GPU energy covers {supported}/{total} GPUs',
+      powerTrendsTitle: '60s power / energy trends',
+      powerTrendEnergy: 'Cumulative energy',
+      powerTrendTotal: 'Total power (CPU+GPU)',
+      powerTrendCpu: 'CPU power',
+      powerTrendGpu: 'GPU power',
+      reset: 'Reset stats',
+      resetting: 'Resetting…',
+      resetDone: 'Stats reset',
+      resetFailed: 'Reset failed, retry',
+      resetTitle: 'Clear trend history and reset the CPU package energy baseline; all sessions in this window share it; the hardware counter is not cleared',
     }
 
     const STYLE = `
@@ -243,6 +312,10 @@ window.__ModuleLoader__.load({
 .dsh-sysmon__row[data-metric='network'] .dsh-sysmon__spark {
   margin-left: auto;
 }
+.dsh-sysmon__row[data-metric='energy'] {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .dsh-sysmon__label {
   flex: 0 1 auto;
   min-width: 0;
@@ -334,6 +407,60 @@ window.__ModuleLoader__.load({
 .dsh-sysmon__detail--error {
   color: var(--dsw-alias-state-error-primary);
 }
+.dsh-sysmon__detail--heading {
+  margin-top: 2px;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 500;
+}
+.dsh-sysmon__powerTrends {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+.dsh-sysmon__powerTitle {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+}
+.dsh-sysmon__powerTrend {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.dsh-sysmon__powerHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-sysmon__powerName {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-sysmon__powerValue {
+  flex: none;
+  margin-left: auto;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.dsh-sysmon__powerStats {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+}
 .dsh-sysmon__cores {
   display: flex;
   flex-direction: column;
@@ -376,6 +503,44 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   line-height: 16px;
+}
+.dsh-sysmon__resetError {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-sysmon__resetDone {
+  color: var(--dsw-alias-state-success-primary);
+  font-size: 11px;
+  line-height: 16px;
+}
+.dsh-sysmon__resetButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  margin: 0 0 0 auto;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-sysmon__resetButton:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-sysmon__resetButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmon__resetButton:disabled {
+  cursor: default;
+  opacity: .55;
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-sysmon__fill {
@@ -420,12 +585,48 @@ window.__ModuleLoader__.load({
       return `${Math.round(value)}%`
     }
 
+    function formatProcessCpu(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+      return `${trimFixed(value, 1)}%`
+    }
+
+    function formatEnergy(wattHours) {
+      if (typeof wattHours !== 'number' || !Number.isFinite(wattHours) || wattHours < 0) return '—'
+      if (wattHours < 1000) {
+        const digits = wattHours >= 100 ? 0 : wattHours >= 10 ? 1 : 2
+        return `${trimFixed(wattHours, digits)} Wh`
+      }
+      return `${trimFixed(wattHours / 1000, 2)} kWh`
+    }
+
+    function formatWatts(watts) {
+      if (typeof watts !== 'number' || !Number.isFinite(watts) || watts < 0) return '—'
+      const digits = watts >= 100 ? 0 : 1
+      return `${trimFixed(watts, digits)} W`
+    }
+
+    function formatResetTime(timestamp) {
+      if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return '—'
+      const date = new Date(timestamp)
+      if (Number.isNaN(date.getTime())) return '—'
+      return date.toLocaleString()
+    }
+
     function isFiniteNumber(value) {
       return typeof value === 'number' && Number.isFinite(value)
     }
 
     function finiteNumberOrNull(value) {
       return isFiniteNumber(value) ? value : null
+    }
+
+    function sumGpuPowerW(gpus) {
+      let total = null
+      for (const gpu of Array.isArray(gpus) ? gpus : []) {
+        const power = finiteNumberOrNull(gpu?.powerW)
+        if (power !== null) total = (total ?? 0) + power
+      }
+      return total
     }
 
     function alertTone(value, threshold) {
@@ -452,11 +653,18 @@ window.__ModuleLoader__.load({
       }
       const gpuPercents = []
       let gpuMax = null
+      let gpuPowerW = null
       for (const gpu of Array.isArray(payload.gpu?.gpus) ? payload.gpu.gpus : []) {
         const value = finiteNumberOrNull(gpu?.percent)
         gpuPercents.push(value)
         if (value !== null) gpuMax = gpuMax === null ? value : Math.max(gpuMax, value)
+        const power = finiteNumberOrNull(gpu?.powerW)
+        if (power !== null) gpuPowerW = (gpuPowerW ?? 0) + power
       }
+      const cpuPowerW = finiteNumberOrNull(payload.energy?.cpuPowerW)
+      const totalPowerW = cpuPowerW !== null && gpuPowerW !== null ? cpuPowerW + gpuPowerW : null
+      const energyWh = finiteNumberOrNull(payload.energy?.sinceResetWh)
+        ?? finiteNumberOrNull(payload.energy?.combinedSinceBootWh)
       const down = finiteNumberOrNull(payload.network?.downBps)
       const up = finiteNumberOrNull(payload.network?.upBps)
       const networkTotal = down === null && up === null ? null : (down ?? 0) + (up ?? 0)
@@ -471,6 +679,10 @@ window.__ModuleLoader__.load({
         up,
         networkTotal,
         disks: diskPercents,
+        cpuPowerW,
+        gpuPowerW,
+        totalPowerW,
+        energyWh,
       }
     }
 
@@ -504,6 +716,12 @@ window.__ModuleLoader__.load({
         if (point.v > peak) peak = point.v
       }
       return { avg: sum / points.length, peak }
+    }
+
+    function trendStatsFor(points, formatter, t) {
+      if (points.length < 2) return t('trendCollecting')
+      const stats = meanAndPeak(points)
+      return t('trendStats', { avg: formatter(stats.avg), peak: formatter(stats.peak) })
     }
 
     function sustainedFor(history, read, threshold) {
@@ -624,7 +842,44 @@ window.__ModuleLoader__.load({
       return lines
     }
 
-    function Metric({ metricKey, label, value, percent, tone, points, details, extra, open, onToggle }) {
+    function processDetails(entries, mode, t) {
+      if (!Array.isArray(entries)) return []
+      return entries.slice(0, 3).map((proc, index) => {
+        const name = typeof proc?.name === 'string' && proc.name ? proc.name : '—'
+        const pid = isFiniteNumber(proc?.pid) ? proc.pid : '—'
+        const cpu = formatProcessCpu(proc?.cpuPercent)
+        const memory = formatBytes(proc?.memoryBytes)
+        return mode === 'cpu'
+          ? t('topCpuProcess', { rank: index + 1, name, pid, cpu, memory })
+          : t('topMemoryProcess', { rank: index + 1, name, pid, memory, cpu })
+      })
+    }
+
+    function PowerTrends({ title, rows }) {
+      if (!Array.isArray(rows) || rows.length === 0) return null
+      return h('div', { className: 'dsh-sysmon__powerTrends' },
+        h('div', { className: 'dsh-sysmon__powerTitle' }, title),
+        rows.map(row => h('div', { key: row.key, className: 'dsh-sysmon__powerTrend' },
+          h('div', { className: 'dsh-sysmon__powerHead' },
+            h('span', { className: 'dsh-sysmon__powerName' }, row.label),
+            h('span', { className: 'dsh-sysmon__powerValue' }, row.value),
+            h(Sparkline, { points: row.points })),
+          row.stats ? h('div', { className: 'dsh-sysmon__powerStats' }, row.stats) : null)))
+    }
+
+    function Metric({
+      metricKey,
+      label,
+      value,
+      percent,
+      tone,
+      points,
+      details,
+      extra,
+      after,
+      open,
+      onToggle,
+    }) {
       const numeric = isFiniteNumber(percent)
       const width = numeric ? Math.max(0, Math.min(100, percent)) : null
       const valueClass = 'dsh-sysmon__value' + (tone ? ` dsh-sysmon__value--${tone}` : '')
@@ -646,12 +901,18 @@ window.__ModuleLoader__.load({
       details.forEach((entry, index) => {
         const text = typeof entry === 'string' ? entry : entry.text
         const detailTone = typeof entry === 'string' ? '' : entry.tone
+        const heading = typeof entry === 'string' ? false : entry.heading === true
         bodyChildren.push(h('div', {
           key: `detail-${index}`,
-          className: 'dsh-sysmon__detail' + (detailTone ? ` dsh-sysmon__detail--${detailTone}` : ''),
+          className: 'dsh-sysmon__detail'
+            + (detailTone ? ` dsh-sysmon__detail--${detailTone}` : '')
+            + (heading ? ' dsh-sysmon__detail--heading' : ''),
           title: text,
         }, text))
       })
+      if (after !== null && after !== undefined) {
+        bodyChildren.push(h('div', { key: 'after', className: 'dsh-sysmon__after' }, after))
+      }
       return h('div', { className: 'dsh-sysmon__metric' },
         h('button', {
           type: 'button',
@@ -662,7 +923,7 @@ window.__ModuleLoader__.load({
         },
         h('span', { className: 'dsh-sysmon__label' }, label),
         h('span', { className: valueClass }, value),
-        h(Sparkline, { points, tone }),
+        points === null || points === undefined ? null : h(Sparkline, { points, tone }),
         h('svg', {
           className: 'dsh-sysmon__chevron',
           viewBox: '0 0 12 12',
@@ -683,12 +944,24 @@ window.__ModuleLoader__.load({
     }
 
     function createSnapshotStore() {
-      let state = { data: null, error: false, loading: true, history: [], expanded: {} }
+      let state = {
+        data: null,
+        error: false,
+        loading: true,
+        history: [],
+        expanded: {},
+        resetting: false,
+        resetDone: false,
+        resetError: false,
+        statsResetAt: 0,
+      }
       const listeners = new Set()
       let started = false
       let stopped = false
       let timer = null
       let controller = null
+      let resetting = false
+      let resetController = null
 
       function update(updater) {
         const next = typeof updater === 'function' ? updater(state) : updater
@@ -702,6 +975,52 @@ window.__ModuleLoader__.load({
           ...previous,
           expanded: { ...previous.expanded, [key]: !previous.expanded[key] },
         }))
+      }
+
+      async function resetStatistics() {
+        if (resetting || stopped) return false
+        resetting = true
+        update(previous => ({ ...previous, resetting: true, resetDone: false, resetError: false }))
+        resetController = new AbortController()
+        const abortTimer = setTimeout(() => resetController.abort(), FETCH_TIMEOUT_MS)
+        try {
+          const response = await fetch(RESET_ROUTE, {
+            method: 'POST',
+            headers: { accept: 'application/json', 'x-dsh-system-monitor': 'reset' },
+            cache: 'no-store',
+            signal: resetController.signal,
+          })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          let result = null
+          try { result = await response.json() } catch {}
+          const resetAt = result && typeof result.resetAt === 'number' ? result.resetAt : Date.now()
+          resetting = false
+          resetController = null
+          if (stopped) return true
+          update(previous => {
+            const hasEnergy = previous.data && previous.data.energy && previous.data.energy.supported === true
+            const data = hasEnergy
+              ? { ...previous.data, energy: { ...previous.data.energy, sinceResetWh: 0, resetAt } }
+              : previous.data
+            return {
+              ...previous,
+              resetting: false,
+              resetDone: true,
+              resetError: false,
+              statsResetAt: resetAt,
+              history: [],
+              data,
+            }
+          })
+          return true
+        } catch {
+          resetting = false
+          resetController = null
+          if (!stopped) update(previous => ({ ...previous, resetting: false, resetDone: false, resetError: true }))
+          return false
+        } finally {
+          clearTimeout(abortTimer)
+        }
       }
 
       async function poll() {
@@ -724,7 +1043,10 @@ window.__ModuleLoader__.load({
             if (payload.ready) {
               const receivedAt = Date.now()
               update(previous => {
-                const history = appendHistory(previous.history ?? [], payload, receivedAt)
+                const resetAt = previous.statsResetAt ?? 0
+                const history = payload.ts > resetAt
+                  ? appendHistory(previous.history ?? [], payload, receivedAt)
+                  : []
                 return { ...previous, data: payload, error: false, loading: false, history }
               })
             } else {
@@ -760,12 +1082,15 @@ window.__ModuleLoader__.load({
           timer = null
         }
         controller?.abort()
+        resetController?.abort()
+        resetController = null
       }
 
       return {
         getState: () => state,
         subscribe,
         toggleExpanded,
+        resetStatistics,
         stop,
       }
     }
@@ -811,6 +1136,30 @@ window.__ModuleLoader__.load({
       const supportedNetwork = network.supported === true
       const networkError = network.error === true
       const hasNetworkReading = typeof network.downBps === 'number' || typeof network.upBps === 'number'
+      const processes = data.processes ?? {}
+      const processSupported = processes.supported === true
+      const topCpuProcesses = Array.isArray(processes.topCpu) ? processes.topCpu.slice(0, 3) : []
+      const topMemoryProcesses = Array.isArray(processes.topMemory) ? processes.topMemory.slice(0, 3) : []
+      const energy = data.energy ?? {}
+      const energyCpuWh = energy.supported === true && isFiniteNumber(energy.cpuSinceBootWh)
+        ? energy.cpuSinceBootWh
+        : null
+      const energyGpuWh = energy.supported === true && isFiniteNumber(energy.gpuSinceDriverWh)
+        ? energy.gpuSinceDriverWh
+        : null
+      const energyCombinedWh = energy.supported === true && isFiniteNumber(energy.combinedSinceBootWh)
+        ? energy.combinedSinceBootWh
+        : null
+      const energySupported = energyCombinedWh !== null
+      const energyCpuSupported = energyCpuWh !== null
+      const energyGpuSupported = energyGpuWh !== null
+      const energySinceResetWh = energySupported && isFiniteNumber(energy.sinceResetWh)
+        ? energy.sinceResetWh
+        : null
+      const energyValueWh = energySupported ? (energySinceResetWh ?? energyCombinedWh) : null
+      const gpuPowerW = sumGpuPowerW(gpus)
+      const cpuPowerW = finiteNumberOrNull(energy.cpuPowerW)
+      const totalPowerW = cpuPowerW !== null && gpuPowerW !== null ? cpuPowerW + gpuPowerW : null
       const hasGpuUsage = gpus.some(gpu => isFiniteNumber(gpu.percent))
       const hasPerCore = Array.isArray(cpu.perCore) && cpu.perCore.some(isFiniteNumber)
       const hasMemoryDetails = isFiniteNumber(memory.availableBytes)
@@ -826,18 +1175,27 @@ window.__ModuleLoader__.load({
       ))
       const hasNetworkDetails = Array.isArray(network.interfaces) && network.interfaces.length > 0
         && network.interfaces.some(iface => isFiniteNumber(iface.downBps) || isFiniteNumber(iface.upBps))
+      const hasProcesses = processSupported
+        && topCpuProcesses.length > 0
+        && topMemoryProcesses.length > 0
+      const hasEnergy = energySupported && energyCpuSupported && energyGpuSupported
       const hasUnavailable = !isFiniteNumber(cpu.percent)
         || !isFiniteNumber(memory.percent)
         || disks.length === 0
         || gpuLoading || !hasGpuUsage
         || !supportedNetwork || networkError || !hasNetworkReading
         || !hasPerCore || !hasMemoryDetails || !hasDiskDetails || !hasGpuDetails || !hasNetworkDetails
+        || !hasProcesses || !hasEnergy
 
       const cpuPoints = seriesFor(trendHistory, sample => sample.cpu)
       const memoryPoints = seriesFor(trendHistory, sample => sample.memory)
       const networkTotalPoints = seriesFor(trendHistory, sample => sample.networkTotal)
       const downPoints = seriesFor(trendHistory, sample => sample.down)
       const upPoints = seriesFor(trendHistory, sample => sample.up)
+      const energyPoints = seriesFor(trendHistory, sample => sample.energyWh)
+      const totalPowerPoints = seriesFor(trendHistory, sample => sample.totalPowerW)
+      const cpuPowerPoints = seriesFor(trendHistory, sample => sample.cpuPowerW)
+      const gpuPowerPoints = seriesFor(trendHistory, sample => sample.gpuPowerW)
 
       const cpuStreak = sustainedFor(history, sample => sample.cpu, HIGH_CPU)
       const memoryStreak = sustainedFor(history, sample => sample.memory, HIGH_MEMORY)
@@ -943,6 +1301,16 @@ window.__ModuleLoader__.load({
       const cpuPerCore = Array.isArray(cpu.perCore) ? cpu.perCore : []
       const cpuDetails = [cpuModel, cpuCores]
       if (!hasPerCore) cpuDetails.push(t('perCoreUnavailable'))
+      if (processSupported) {
+        if (topCpuProcesses.length > 0) {
+          cpuDetails.push({ text: t('topCpuTitle'), heading: true })
+          cpuDetails.push(...processDetails(topCpuProcesses, 'cpu', t))
+        } else {
+          cpuDetails.push(t('processCpuCollecting'))
+        }
+      } else {
+        cpuDetails.push(t('processUnavailable'))
+      }
       if (cpuPoints.length >= 2) {
         const stats = meanAndPeak(cpuPoints)
         cpuDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
@@ -971,6 +1339,16 @@ window.__ModuleLoader__.load({
         || !isFiniteNumber(memory.committedBytes)
         || !isFiniteNumber(memory.commitLimitBytes)) {
         memoryDetails.push(t('memoryExtendedUnavailable'))
+      }
+      if (processSupported) {
+        if (topMemoryProcesses.length > 0) {
+          memoryDetails.push({ text: t('topMemoryTitle'), heading: true })
+          memoryDetails.push(...processDetails(topMemoryProcesses, 'memory', t))
+        } else {
+          memoryDetails.push(t('processMemoryCollecting'))
+        }
+      } else {
+        memoryDetails.push(t('processUnavailable'))
       }
       if (memoryPoints.length >= 2) {
         const stats = meanAndPeak(memoryPoints)
@@ -1205,13 +1583,123 @@ window.__ModuleLoader__.load({
         onToggle: () => toggleMetric('network'),
       }))
 
+      const energyDetails = [t('energyScope')]
+      if (energySupported) {
+        if (energyCpuSupported) {
+          energyDetails.push(t('energyCpuLine', { value: formatEnergy(energyCpuWh) }))
+        } else {
+          energyDetails.push(t('energyCpuUnavailable'))
+        }
+        if (energyGpuSupported) {
+          energyDetails.push(t('energyGpuLine', { value: formatEnergy(energyGpuWh) }))
+        } else {
+          energyDetails.push(t('energyGpuUnavailable'))
+        }
+        if (energyCpuSupported && energyGpuSupported) {
+          energyDetails.push(t('energyCombinedLine', { value: formatEnergy(energyCombinedWh) }))
+        }
+        if (energySinceResetWh !== null) {
+          energyDetails.push(t('energySinceReset', { value: formatEnergy(energySinceResetWh) }))
+        }
+        if (isFiniteNumber(energy.resetAt)) {
+          energyDetails.push(t('energyResetAt', { time: formatResetTime(energy.resetAt) }))
+        }
+        if (energyGpuSupported
+          && isFiniteNumber(energy.gpuTotalDevices)
+          && isFiniteNumber(energy.gpuSupportedDevices)
+          && energy.gpuTotalDevices > energy.gpuSupportedDevices) {
+          energyDetails.push(t('energyGpuPartial', {
+            supported: energy.gpuSupportedDevices,
+            total: energy.gpuTotalDevices,
+          }))
+        }
+      } else {
+        energyDetails.push(t('energyUnavailable'))
+      }
+      const energyLabel = energyCpuSupported && energyGpuSupported
+        ? t('energyCombined')
+        : energyCpuSupported
+          ? t('energyCpuOnly')
+          : energyGpuSupported
+            ? t('energyGpuOnly')
+            : t('energy')
+      const energyValueText = energySupported
+        ? t(energySinceResetWh !== null ? 'energyResetShort' : 'energyTotalShort', {
+          value: formatEnergy(energyValueWh),
+        })
+        : '—'
+      const powerTrendRows = []
+      if (energySupported || energyPoints.length > 0) {
+        powerTrendRows.push({
+          key: 'energy',
+          label: t('powerTrendEnergy'),
+          value: formatEnergy(energyValueWh),
+          points: energyPoints,
+          stats: trendStatsFor(energyPoints, formatEnergy, t),
+        })
+      }
+      if (totalPowerW !== null || totalPowerPoints.length > 0) {
+        powerTrendRows.push({
+          key: 'totalPower',
+          label: t('powerTrendTotal'),
+          value: formatWatts(totalPowerW),
+          points: totalPowerPoints,
+          stats: trendStatsFor(totalPowerPoints, formatWatts, t),
+        })
+      }
+      if (cpuPowerW !== null || cpuPowerPoints.length > 0) {
+        powerTrendRows.push({
+          key: 'cpuPower',
+          label: t('powerTrendCpu'),
+          value: formatWatts(cpuPowerW),
+          points: cpuPowerPoints,
+          stats: trendStatsFor(cpuPowerPoints, formatWatts, t),
+        })
+      }
+      if (gpuPowerW !== null || gpuPowerPoints.length > 0) {
+        powerTrendRows.push({
+          key: 'gpuPower',
+          label: t('powerTrendGpu'),
+          value: formatWatts(gpuPowerW),
+          points: gpuPowerPoints,
+          stats: trendStatsFor(gpuPowerPoints, formatWatts, t),
+        })
+      }
+      sections.push(h(Metric, {
+        key: 'energy',
+        metricKey: 'energy',
+        label: energyLabel,
+        value: energyValueText,
+        details: energyDetails,
+        points: null,
+        after: powerTrendRows.length > 0
+          ? h(PowerTrends, { title: t('powerTrendsTitle'), rows: powerTrendRows })
+          : undefined,
+        open: isOpen('energy'),
+        onToggle: () => toggleMetric('energy'),
+      }))
+
+      const resetting = state.resetting === true
       if (!stale) {
         sections.push(h('div', {
           key: 'footer',
           className: 'dsh-sysmon__footer',
         },
         h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
-        h('span', null, t('refreshNote', { seconds: POLL_MS / 1000 }))))
+        h('span', null, t('refreshNote', { seconds: POLL_MS / 1000 })),
+        state.resetError === true
+          ? h('span', { className: 'dsh-sysmon__resetError', role: 'alert' }, t('resetFailed'))
+          : state.resetDone === true
+            ? h('span', { className: 'dsh-sysmon__resetDone', role: 'status' }, t('resetDone'))
+            : null,
+        h('button', {
+          type: 'button',
+          className: 'dsh-sysmon__resetButton',
+          'data-action': 'reset',
+          disabled: resetting,
+          title: t('resetTitle'),
+          onClick: () => { void snapshotStore.resetStatistics() },
+        }, resetting ? t('resetting') : t('reset'))))
       }
 
       return h(React.Fragment, null,

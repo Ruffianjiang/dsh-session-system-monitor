@@ -236,7 +236,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.2.0')
+  assert.equal(pkg.version, '1.3.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -377,12 +377,51 @@ test('client factory registers the Session panel section and matching zh/en dict
         { name: 'Test VPN', downBps: 200, upBps: 100 },
       ],
     },
+    processes: {
+      supported: true,
+      topCpu: [
+        { name: 'Busy App', pid: 1234, cpuPercent: 12.5, memoryBytes: 500 * 1024 ** 2 },
+        { name: 'Browser', pid: 2345, cpuPercent: 4.2, memoryBytes: 1024 ** 3 },
+        { name: 'Terminal', pid: 3456, cpuPercent: 1.1, memoryBytes: 200 * 1024 ** 2 },
+      ],
+      topMemory: [
+        { name: 'Heavy App', pid: 4567, cpuPercent: 1.2, memoryBytes: 2 * 1024 ** 3 },
+        { name: 'Browser', pid: 2345, cpuPercent: 4.2, memoryBytes: 1024 ** 3 },
+        { name: 'Busy App', pid: 1234, cpuPercent: 12.5, memoryBytes: 500 * 1024 ** 2 },
+      ],
+    },
+    energy: {
+      supported: true,
+      cpuSupported: true,
+      gpuSupported: true,
+      cpuSinceBootWh: 3337.8,
+      gpuSinceDriverWh: 4207.6,
+      combinedSinceBootWh: 7545.4,
+      sinceResetWh: null,
+      cpuPowerW: 42.8,
+      gpuSupportedDevices: 1,
+      gpuTotalDevices: 1,
+      resetAt: null,
+    },
   }
   let fetchCalls = []
+  let resetCalls = []
+  let snapshotTs = 0
   const previousFetch = globalThis.fetch
   globalThis.fetch = async (url, options) => {
     fetchCalls.push({ url, options })
-    return { ok: true, status: 200, async json() { return responseData } }
+    if (url === 'system-monitor/reset') {
+      resetCalls.push({ url, options })
+      return { ok: true, status: 200, async json() { return { ok: true, resetAt: Date.now() } } }
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        snapshotTs = Math.max(snapshotTs + 1, Date.now())
+        return { ...responseData, ts: snapshotTs }
+      },
+    }
   }
   try {
     let Component = registration.component
@@ -415,14 +454,16 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(text, /GPU/)
     assert.match(text, /10%/)
     assert.match(text, /↓ 1\.17 KB\/s ↑ 300 B\/s/)
+    assert.match(text, /CPU\+GPU energy \(not whole PC\)/)
+    assert.match(text, /Total 7\.55 kWh/)
     assert.match(text, /Live · updates every 2 seconds/)
     assert.ok(dataView.labels.some(label => label.includes('System monitor, updates every 2 seconds')))
     assert.doesNotMatch(text, /Test CPU/)
     assert.doesNotMatch(text, /All network interfaces combined/)
     assert.doesNotMatch(text, /Collecting trend/)
 
-    let buttons = collectNodes(dataNodes, node => node.type === 'button')
-    assert.equal(buttons.length, 5)
+    let buttons = collectNodes(dataNodes, node => node.type === 'button' && typeof node.props['data-metric'] === 'string')
+    assert.equal(buttons.length, 6)
     assert.ok(buttons.every(button => button.props['aria-expanded'] === false))
     for (const button of buttons) button.props.onClick()
     const openedTree = harness.render(Component, { t })
@@ -445,19 +486,62 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /All network interfaces combined/)
     assert.match(openedText, /Test LAN \(default\): ↓ 1000 B\/s ↑ 200 B\/s/)
     assert.match(openedText, /Test VPN: ↓ 200 B\/s ↑ 100 B\/s/)
+    assert.match(openedText, /Top 3 CPU/)
+    assert.match(openedText, /#1 Busy App \(1234\) · CPU 12\.5% · 500 MB/)
+    assert.match(openedText, /Top 3 memory \(working set\)/)
+    assert.match(openedText, /#1 Heavy App \(4567\) · 2 GB · CPU 1\.2%/)
+    assert.match(openedText, /not whole-machine power/)
+    assert.match(openedText, /CPU package \(since boot\) 3\.34 kWh/)
+    assert.match(openedText, /GPU \(since driver load\) 4\.21 kWh/)
+    assert.match(openedText, /CPU\+GPU combined 7\.55 kWh/)
+    assert.match(openedText, /60s power \/ energy trends/)
+    assert.match(openedText, /Cumulative energy/)
+    assert.match(openedText, /Total power \(CPU\+GPU\)/)
+    assert.match(openedText, /CPU power/)
+    assert.match(openedText, /GPU power/)
+    assert.match(openedText, /62\.8 W/)
     assert.match(openedText, /Collecting trend…/)
     assert.ok(openedView.labels.includes('Core 1: 25%'))
     assert.ok(openedView.labels.includes('Core 8: 30%'))
-    buttons = collectNodes(openedNodes, node => node.type === 'button')
+    buttons = collectNodes(openedNodes, node => node.type === 'button' && typeof node.props['data-metric'] === 'string')
     assert.ok(buttons.every(button => button.props['aria-expanded'] === true))
+
+    await sleep(2100)
+    const secondNodes = harness.expand(harness.render(Component, { t }))
+    assert.ok(collectNodes(secondNodes, node => node.type === 'polyline').length >= 9)
+    assert.match(harness.collect(secondNodes).text.join(' '), /Trend avg 25% · peak 25%/)
 
     harness.cleanup()
     harness.reset()
     const retainedTree = harness.render(Component, { t })
-    const retainedText = harness.collect(harness.expand(retainedTree)).text.join(' ')
+    const retainedNodes = harness.expand(retainedTree)
+    const retainedText = harness.collect(retainedNodes).text.join(' ')
     assert.match(retainedText, /25%/)
     assert.match(retainedText, /All network interfaces combined/)
+    assert.match(retainedText, /Trend avg 25% · peak 25%/)
+    assert.ok(collectNodes(retainedNodes, node => node.type === 'polyline').length >= 9)
     assert.doesNotMatch(retainedText, /Reading system stats/)
+
+    const footerNodes = collectNodes(retainedNodes, node => (
+      node.type === 'div' && node.props?.className === 'dsh-sysmon__footer'
+    ))
+    assert.equal(footerNodes.length, 1)
+    const resetButton = collectNodes(footerNodes[0], node => (
+      node.type === 'button' && node.props['data-action'] === 'reset'
+    ))[0]
+    assert.ok(resetButton)
+    resetButton.props.onClick()
+    await sleep(5)
+    assert.equal(resetCalls.length, 1)
+    assert.equal(resetCalls[0].url, 'system-monitor/reset')
+    assert.equal(resetCalls[0].options.method, 'POST')
+    assert.equal(resetCalls[0].options.headers['x-dsh-system-monitor'], 'reset')
+    const resetNodesAfterClick = harness.expand(harness.render(Component, { t }))
+    const resetViewAfterClick = harness.collect(resetNodesAfterClick)
+    assert.equal(collectNodes(resetNodesAfterClick, node => node.type === 'polyline').length, 0)
+    assert.match(resetViewAfterClick.text.join(' '), /Watching trend…/)
+    assert.match(resetViewAfterClick.text.join(' '), /Stats reset/)
+    assert.match(resetViewAfterClick.text.join(' '), /Reset 0 Wh/)
     restartClient()
     globalThis.fetch = async () => ({
       ok: true,
@@ -488,7 +572,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     const degradedTree = harness.render(Component, { t })
     const degradedNodesBeforeOpen = harness.expand(degradedTree)
     assert.match(harness.collect(degradedNodesBeforeOpen).text.join(' '), /Unavailable/)
-    const degradedButtons = collectNodes(degradedNodesBeforeOpen, node => node.type === 'button')
+    const degradedButtons = collectNodes(degradedNodesBeforeOpen, node => (
+      node.type === 'button' && typeof node.props['data-metric'] === 'string'
+    ))
     for (const button of degradedButtons) button.props.onClick()
     const degradedNodes = harness.expand(harness.render(Component, { t }))
     const degradedText = harness.collect(degradedNodes).text.join(' ')
@@ -599,15 +685,21 @@ test('client factory registers the Session panel section and matching zh/en dict
   }
 })
 
-test('host snapshot route is exact, owner-only, no-store, and returns live metrics', { timeout: 30_000 }, async t => {
+test('host snapshot and reset routes are owner-only and reset starts a new energy baseline', { timeout: 30_000 }, async t => {
   const host = setupHost()
   t.after(() => host.dispose())
   apply(host.ctx)
-  assert.equal(host.routes.length, 1)
-  const route = host.routes[0]
+  assert.equal(host.routes.length, 2)
+  const route = host.routes.find(item => item.path === '/system-monitor/snapshot')
+  const resetRoute = host.routes.find(item => item.path === '/system-monitor/reset')
+  assert.ok(route)
+  assert.ok(resetRoute)
   assert.equal(route.kind, 'exact')
   assert.equal(route.path, '/system-monitor/snapshot')
   assert.equal(route.auth, 'required')
+  assert.equal(resetRoute.kind, 'exact')
+  assert.equal(resetRoute.path, '/system-monitor/reset')
+  assert.equal(resetRoute.auth, 'required')
 
   const denied = makeResponse()
   await route.handler({ method: 'GET' }, denied, { principal: { kind: 'guest' } })
@@ -652,9 +744,64 @@ test('host snapshot route is exact, owner-only, no-store, and returns live metri
   assert.ok('defaultInterface' in payload.network)
   assert.ok(payload.gpu && Array.isArray(payload.gpu.gpus))
   if (payload.gpu.gpus.length > 0) assert.ok('powerLimitW' in payload.gpu.gpus[0])
+  assert.ok(payload.processes && typeof payload.processes === 'object')
+  assert.equal(typeof payload.processes.supported, 'boolean')
+  assert.ok(Array.isArray(payload.processes.topCpu))
+  assert.ok(Array.isArray(payload.processes.topMemory))
+  assert.ok(payload.energy && typeof payload.energy === 'object')
+  assert.equal(typeof payload.energy.supported, 'boolean')
+  assert.equal(typeof payload.energy.cpuSupported, 'boolean')
+  assert.equal(typeof payload.energy.gpuSupported, 'boolean')
+  assert.ok('cpuSinceBootWh' in payload.energy)
+  assert.ok('gpuSinceDriverWh' in payload.energy)
+  assert.ok('combinedSinceBootWh' in payload.energy)
+  assert.ok('sinceResetWh' in payload.energy)
+  assert.ok('cpuPowerW' in payload.energy)
+  assert.ok('gpuSupportedDevices' in payload.energy)
+  assert.ok('gpuTotalDevices' in payload.energy)
+  assert.ok('resetAt' in payload.energy)
+
+  const resetDenied = makeResponse()
+  await resetRoute.handler(
+    { method: 'POST', headers: { 'x-dsh-system-monitor': 'reset' } },
+    resetDenied,
+    { principal: { kind: 'guest' } },
+  )
+  assert.equal(resetDenied.statusCode, 403)
+  assert.equal(JSON.parse(resetDenied.body).code, 'forbidden')
+
+  const resetWrongMethod = makeResponse()
+  await resetRoute.handler(
+    { method: 'GET', headers: { 'x-dsh-system-monitor': 'reset' } },
+    resetWrongMethod,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(resetWrongMethod.statusCode, 405)
+  assert.equal(resetWrongMethod.headers.allow, 'POST')
+
+  const resetMissingIntent = makeResponse()
+  await resetRoute.handler(
+    { method: 'POST', headers: {} },
+    resetMissingIntent,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(resetMissingIntent.statusCode, 400)
+  assert.equal(JSON.parse(resetMissingIntent.body).code, 'reset-header-required')
+
+  const resetAllowed = makeResponse()
+  await resetRoute.handler(
+    { method: 'POST', headers: { 'x-dsh-system-monitor': 'reset' } },
+    resetAllowed,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(resetAllowed.statusCode, 200)
+  const resetPayload = JSON.parse(resetAllowed.body)
+  assert.equal(resetPayload.ok, true)
+  assert.equal(typeof resetPayload.resetAt, 'number')
 
   host.dispose()
   assert.equal(route.disposed, true)
+  assert.equal(resetRoute.disposed, true)
 })
 
 test('a monitor still preparing returns an unready snapshot instead of fake zeros', async t => {
@@ -668,11 +815,19 @@ test('a monitor still preparing returns an unready snapshot instead of fake zero
   assert.equal(pending.cpu.percent, null)
   assert.equal(pending.cpu.perCore, null)
   assert.equal(pending.memory.availableBytes, null)
+  assert.equal(pending.processes.supported, process.platform === 'win32')
+  assert.deepEqual(pending.processes.topCpu, [])
+  assert.equal(pending.energy.supported, false)
+  assert.equal(pending.energy.cpuSinceBootWh, null)
+  assert.equal(pending.energy.combinedSinceBootWh, null)
   const empty = emptySnapshot()
   assert.equal(empty.ready, false)
   assert.equal(empty.network.error, false)
   assert.equal(empty.network.defaultInterface, null)
   assert.deepEqual(empty.network.interfaces, [])
+  assert.equal(empty.processes.supported, process.platform === 'win32')
+  assert.equal(empty.energy.supported, false)
+  assert.equal(empty.energy.combinedSinceBootWh, null)
 })
 
 test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, async t => {
@@ -689,10 +844,19 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
   assert.ok(first.disks.length > 0)
 
   let latest = first
-  const deadline = Date.now() + 12_000
+  const deadline = Date.now() + 20_000
   while (Date.now() < deadline) {
     latest = await monitor.waitForSnapshot(1000)
-    if (latest.ts > first.ts && typeof latest.network.downBps === 'number' && typeof latest.network.upBps === 'number') break
+    const hasNetwork = typeof latest.network.downBps === 'number' && typeof latest.network.upBps === 'number'
+    const hasWindowsExtras = process.platform !== 'win32' || (
+      latest.processes.topCpu.length > 0
+      && latest.processes.topMemory.length > 0
+      && latest.energy.supported === true
+      && latest.energy.cpuSupported === true
+      && latest.energy.gpuSupported === true
+      && typeof latest.energy.combinedSinceBootWh === 'number'
+    )
+    if (latest.ts > first.ts && hasNetwork && hasWindowsExtras) break
     await sleep(200)
   }
   if (process.platform === 'win32' || process.platform === 'linux') {
@@ -716,11 +880,56 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     assert.ok(latest.disks.some(disk => typeof disk.writeBps === 'number'))
     assert.equal(typeof latest.network.defaultInterface, 'string')
     assert.ok(latest.network.defaultInterface.length > 0)
+    assert.equal(latest.processes.supported, true)
+    assert.ok(latest.processes.topCpu.length > 0)
+    assert.ok(latest.processes.topMemory.length > 0)
+    for (const proc of [...latest.processes.topCpu, ...latest.processes.topMemory]) {
+      assert.ok(proc.name.length > 0)
+      assert.ok(Number.isInteger(proc.pid) && proc.pid > 0)
+      assert.equal(typeof proc.cpuPercent, 'number')
+      assert.equal(typeof proc.memoryBytes, 'number')
+    }
+    assert.equal(latest.energy.supported, true)
+    assert.equal(latest.energy.cpuSupported, true)
+    assert.equal(latest.energy.gpuSupported, true)
+    assert.equal(typeof latest.energy.cpuSinceBootWh, 'number')
+    assert.ok(latest.energy.cpuSinceBootWh >= 0)
+    assert.equal(typeof latest.energy.gpuSinceDriverWh, 'number')
+    assert.ok(latest.energy.gpuSinceDriverWh >= 0)
+    assert.equal(typeof latest.energy.combinedSinceBootWh, 'number')
+    assert.ok(Math.abs(
+      latest.energy.combinedSinceBootWh
+      - latest.energy.cpuSinceBootWh
+      - latest.energy.gpuSinceDriverWh,
+    ) < 0.01)
+    assert.equal(typeof latest.energy.cpuPowerW, 'number')
+    assert.ok(latest.energy.cpuPowerW >= 0)
+    assert.ok(latest.energy.gpuTotalDevices >= latest.energy.gpuSupportedDevices)
+    assert.ok(latest.energy.gpuSupportedDevices > 0)
+    assert.equal(latest.energy.sinceResetWh, null)
+    assert.equal(latest.energy.resetAt, null)
   }
   assert.ok(latest.ts > first.ts)
   assert.ok(latest.cpu.percent >= 0 && latest.cpu.percent <= 100)
   if (latest.gpu.gpus.length > 0) {
     assert.ok(latest.gpu.gpus[0].name.length > 0)
+  }
+  if (process.platform === 'win32') {
+    const reset = monitor.resetStatistics()
+    assert.equal(typeof reset.resetAt, 'number')
+    const resetDeadline = Date.now() + 5000
+    let afterReset = latest
+    while (Date.now() < resetDeadline) {
+      await sleep(100)
+      afterReset = await monitor.waitForSnapshot(1000)
+      if (afterReset.ts > latest.ts && afterReset.energy.resetAt === reset.resetAt) break
+    }
+    assert.ok(afterReset.ts > latest.ts)
+    assert.equal(afterReset.energy.resetAt, reset.resetAt)
+    assert.equal(typeof afterReset.energy.sinceResetWh, 'number')
+    assert.ok(afterReset.energy.sinceResetWh >= 0)
+    assert.ok(afterReset.energy.sinceResetWh <= afterReset.energy.combinedSinceBootWh)
+    latest = afterReset
   }
   console.log('LIVE_METRICS', JSON.stringify({
     ts: latest.ts,
@@ -736,6 +945,8 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     gpu: latest.gpu,
     network: latest.network,
     memory: latest.memory,
+    processes: latest.processes,
+    energy: latest.energy,
   }))
 
   const stoppedAt = monitor.latest.ts

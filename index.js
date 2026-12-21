@@ -1,6 +1,7 @@
 import { SystemMonitor } from './lib/monitor.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
+const RESET_ROUTE = '/system-monitor/reset'
 
 export const name = 'system-monitor'
 export const inject = ['webServer']
@@ -14,8 +15,8 @@ function sendJson(response, status, payload) {
 }
 
 /**
- * Host half: sample local resources and expose the latest sample to the owner
- * through one read-only, authenticated Web route.
+ * Host half: sample local resources, expose the latest sample to the owner,
+ * and let that owner reset the plugin's own accumulated statistics.
  */
 export function apply(ctx) {
   const monitor = new SystemMonitor()
@@ -47,4 +48,33 @@ export function apply(ctx) {
       }
     },
   }), 'system-monitor: snapshot route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: RESET_ROUTE,
+    auth: 'required',
+    handler: async (request, response, peer) => {
+      if (peer?.principal?.kind !== 'owner') {
+        sendJson(response, 403, { code: 'forbidden', message: 'Owner access required' })
+        return
+      }
+      if (request.method !== 'POST') {
+        response.setHeader('allow', 'POST')
+        sendJson(response, 405, { code: 'method-not-allowed', message: 'Use POST' })
+        return
+      }
+      const intent = request.headers?.['x-dsh-system-monitor']
+      if (intent !== 'reset') {
+        sendJson(response, 400, { code: 'reset-header-required', message: 'Missing reset intent header' })
+        return
+      }
+      try {
+        const result = monitor.resetStatistics()
+        sendJson(response, 200, { ok: true, resetAt: result.resetAt })
+      } catch (error) {
+        console.warn('[system-monitor] reset failed:', error)
+        sendJson(response, 500, { code: 'reset-failed', message: 'Could not reset monitor statistics' })
+      }
+    },
+  }), 'system-monitor: reset route')
 }
