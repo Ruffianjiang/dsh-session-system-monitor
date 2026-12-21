@@ -15,7 +15,7 @@ import {
   parseProcNetDev,
   perCoreCpuUsage,
 } from '../lib/monitor.js'
-import { apply } from '../index.js'
+import { apply, Config, DEFAULT_ELECTRICITY_PRICE, normalizeElectricityPrice } from '../index.js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -236,13 +236,14 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.3.0')
+  assert.equal(pkg.version, '1.4.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
   assert.equal(pkg.repository.url, 'git+https://github.com/Ruffianjiang/dsh-session-system-monitor.git')
   assert.equal(pkg.homepage, 'https://github.com/Ruffianjiang/dsh-session-system-monitor#readme')
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.3')
+  assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '~3.20.1')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'README.md', 'LICENSE', '.gitignore']) {
@@ -257,6 +258,25 @@ test('package metadata and referenced local assets are present', () => {
     assert.ok(meta.title.length > 0)
     assert.ok(meta.description.length > 40)
   }
+})
+
+test('electricity price Config is volatile with a 0.5 CNY/kWh default', () => {
+  assert.equal(DEFAULT_ELECTRICITY_PRICE, 0.5)
+  const parsed = Config({})
+  assert.equal(typeof parsed.electricityPriceYuanPerKwh.get, 'function')
+  assert.equal(parsed.electricityPriceYuanPerKwh.get(), 0.5)
+  const configured = Config({ electricityPriceYuanPerKwh: 0.62 })
+  assert.equal(configured.electricityPriceYuanPerKwh.get(), 0.62)
+  const serialized = JSON.stringify(Config.toJSON())
+  assert.match(serialized, /electricityPriceYuanPerKwh/)
+  assert.match(serialized, /"volatile":true/)
+  assert.match(serialized, /"min":0/)
+  assert.match(serialized, /"max":100/)
+  assert.equal(normalizeElectricityPrice(0.62), 0.62)
+  assert.equal(normalizeElectricityPrice(undefined), 0.5)
+  assert.equal(normalizeElectricityPrice(-0.01), 0.5)
+  assert.equal(normalizeElectricityPrice(100.01), 0.5)
+  assert.equal(normalizeElectricityPrice(12.345), 12.35)
 })
 
 test('client factory registers the Session panel section and matching zh/en dictionaries', async () => {
@@ -279,15 +299,60 @@ test('client factory registers the Session panel section and matching zh/en dict
     throw new Error(`Unexpected module request: ${name}`)
   })
   let dictionaries = null
-  let registration = null
-  let slotKey = null
+  const registrations = new Map()
+  const slotKeys = []
   const cleanups = []
+  let configuredPrice = 0.62
+  let settingsRevision = 1
+  const settingsListeners = new Set()
+  const settingsForm = {
+    getSnapshot() {
+      return {
+        status: 'ready',
+        value: { electricityPriceYuanPerKwh: configuredPrice },
+        base: { electricityPriceYuanPerKwh: 0.5 },
+        user: null,
+        revision: settingsRevision,
+        writable: true,
+      }
+    },
+    subscribe(listener) {
+      settingsListeners.add(listener)
+      return () => settingsListeners.delete(listener)
+    },
+    async set(field, value) {
+      assert.equal(field, 'electricityPriceYuanPerKwh')
+      configuredPrice = value
+      settingsRevision += 1
+      for (const listener of [...settingsListeners]) listener()
+      return true
+    },
+    async unset(field) {
+      assert.equal(field, 'electricityPriceYuanPerKwh')
+      configuredPrice = 0.5
+      settingsRevision += 1
+      for (const listener of [...settingsListeners]) listener()
+      return true
+    },
+  }
+  const configFormRequests = []
+  const configForms = {
+    get(namespace) {
+      configFormRequests.push(namespace)
+      return settingsForm
+    },
+  }
   const ctx = {
     effect(callback) {
       const cleanup = callback()
       if (typeof cleanup === 'function') cleanups.push(cleanup)
       return cleanup
     },
+    inject(names, callback) {
+      assert.deepEqual(names, ['configForms'])
+      return callback(ctx)
+    },
+    configForms,
     locale: {
       register(namespace, values) {
         assert.equal(namespace, 'system-monitor')
@@ -301,17 +366,27 @@ test('client factory registers the Session panel section and matching zh/en dict
     },
     slots: {
       inject(key, callback) {
-        slotKey = key
+        slotKeys.push(key)
         return callback()
       },
       register(metadata, component) {
-        registration = { metadata, component }
+        registrations.set(metadata.name, { metadata, component })
         return () => {}
       },
     },
   }
   plugin.apply(ctx)
-  assert.equal(slotKey, 'conversation.session.panel.section')
+  let registration = registrations.get('conversation.session.panel.section')
+  const settingsRegistration = registrations.get('settings.section')
+  assert.ok(registration)
+  assert.ok(settingsRegistration)
+  assert.deepEqual(slotKeys.slice().sort(), ['conversation.session.panel.section', 'settings.section'])
+  assert.deepEqual(configFormRequests, ['system-monitor'])
+  assert.equal(settingsRegistration.metadata.id, 'system-monitor')
+  assert.equal(settingsRegistration.metadata.order, 30)
+  assert.equal(settingsRegistration.metadata.label(), 'System monitor')
+  assert.equal(settingsRegistration.metadata.locale, 'system-monitor')
+  assert.equal(typeof settingsRegistration.metadata.inject, 'function')
   assert.equal(registration.metadata.name, 'conversation.session.panel.section')
   assert.equal(registration.metadata.id, 'system-monitor')
   assert.equal(registration.metadata.order, 50)
@@ -322,6 +397,9 @@ test('client factory registers the Session panel section and matching zh/en dict
   const clientSource = readFileSync(path.join(root, 'client.js'), 'utf8')
   const usedLocaleKeys = new Set([...clientSource.matchAll(/\bt\('([^']+)'/g)].map(match => match[1]))
   assert.ok(usedLocaleKeys.size > 0)
+  assert.match(clientSource, /\.dsh-sysmon__row\[aria-expanded='true'\] \{[^}]*box-shadow: inset 3px 0 0 var\(--dsw-alias-brand-primary\)/)
+  assert.match(clientSource, /\.dsh-sysmon__body \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/)
+  assert.doesNotMatch(clientSource, /--dsw-alias-label-tertiary/)
   for (const key of usedLocaleKeys) {
     assert.equal(typeof dictionaries.en[key], 'string', `missing English locale key: ${key}`)
     assert.equal(typeof dictionaries.zh[key], 'string', `missing Chinese locale key: ${key}`)
@@ -401,6 +479,7 @@ test('client factory registers the Session panel section and matching zh/en dict
       cpuPowerW: 42.8,
       gpuSupportedDevices: 1,
       gpuTotalDevices: 1,
+      priceYuanPerKwh: 0.62,
       resetAt: null,
     },
   }
@@ -430,6 +509,7 @@ test('client factory registers the Session panel section and matching zh/en dict
       harness.reset()
       for (const cleanup of cleanups.splice(0)) cleanup()
       plugin.apply(ctx)
+      registration = registrations.get('conversation.session.panel.section')
       Component = registration.component
     }
     const loadingTree = harness.render(Component, { t })
@@ -455,7 +535,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(text, /10%/)
     assert.match(text, /↓ 1\.17 KB\/s ↑ 300 B\/s/)
     assert.match(text, /CPU\+GPU energy \(not whole PC\)/)
-    assert.match(text, /Total 7\.55 kWh/)
+    assert.match(text, /Total 7\.55 kWh · ¥4\.68/)
     assert.match(text, /Live · updates every 2 seconds/)
     assert.ok(dataView.labels.some(label => label.includes('System monitor, updates every 2 seconds')))
     assert.doesNotMatch(text, /Test CPU/)
@@ -494,6 +574,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /CPU package \(since boot\) 3\.34 kWh/)
     assert.match(openedText, /GPU \(since driver load\) 4\.21 kWh/)
     assert.match(openedText, /CPU\+GPU combined 7\.55 kWh/)
+    assert.match(openedText, /Electricity price ¥0\.62 \/ kWh/)
+    assert.match(openedText, /Estimated cost since boot ¥4\.68/)
     assert.match(openedText, /60s power \/ energy trends/)
     assert.match(openedText, /Cumulative energy/)
     assert.match(openedText, /Total power \(CPU\+GPU\)/)
@@ -541,7 +623,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(collectNodes(resetNodesAfterClick, node => node.type === 'polyline').length, 0)
     assert.match(resetViewAfterClick.text.join(' '), /Watching trend…/)
     assert.match(resetViewAfterClick.text.join(' '), /Stats reset/)
-    assert.match(resetViewAfterClick.text.join(' '), /Reset 0 Wh/)
+    assert.match(resetViewAfterClick.text.join(' '), /Reset 0 Wh · ¥0\.00/)
     restartClient()
     globalThis.fetch = async () => ({
       ok: true,
@@ -677,6 +759,56 @@ test('client factory registers the Session panel section and matching zh/en dict
       Date.now = originalDateNow
       globalThis.setTimeout = originalSetTimeout
     }
+
+    harness.reset()
+    const settingsProps = {
+      t,
+      ...settingsRegistration.metadata.inject(),
+    }
+    assert.equal(settingsProps.configForm, settingsForm)
+    let settingsTree = harness.render(settingsRegistration.component, settingsProps)
+    let settingsNodes = harness.expand(settingsTree)
+    let settingsText = harness.collect(settingsNodes).text.join(' ')
+    assert.match(settingsText, /Electricity price/)
+    assert.match(settingsText, /Current: ¥0\.62 \/ kWh/)
+    let settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
+    assert.ok(settingsInput)
+    assert.equal(settingsInput.props.type, 'number')
+    assert.equal(settingsInput.props.value, '0.62')
+    settingsInput.props.onChange({ target: { value: '0.75' } })
+    settingsTree = harness.render(settingsRegistration.component, settingsProps)
+    settingsNodes = harness.expand(settingsTree)
+    settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
+    assert.equal(settingsInput.props.value, '0.75')
+    let settingsSave = collectNodes(settingsNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'save-price'
+    ))[0]
+    assert.ok(settingsSave)
+    settingsSave.props.onClick()
+    await sleep(5)
+    settingsTree = harness.render(settingsRegistration.component, settingsProps)
+    settingsNodes = harness.expand(settingsTree)
+    settingsText = harness.collect(settingsNodes).text.join(' ')
+    assert.equal(configuredPrice, 0.75)
+    assert.match(settingsText, /Current: ¥0\.75 \/ kWh/)
+    assert.match(settingsText, /Saved/)
+    settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
+    assert.equal(settingsInput.props.value, '0.75')
+
+    settingsInput.props.onChange({ target: { value: '101' } })
+    harness.render(settingsRegistration.component, settingsProps)
+    settingsTree = harness.render(settingsRegistration.component, settingsProps)
+    settingsNodes = harness.expand(settingsTree)
+    settingsSave = collectNodes(settingsNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'save-price'
+    ))[0]
+    settingsSave.props.onClick()
+    await sleep(2)
+    settingsText = harness.collect(harness.expand(
+      harness.render(settingsRegistration.component, settingsProps),
+    )).text.join(' ')
+    assert.equal(configuredPrice, 0.75)
+    assert.match(settingsText, /Enter a number between 0 and 100/)
   } finally {
     harness.cleanup()
     if (previousFetch === undefined) delete globalThis.fetch
@@ -688,7 +820,7 @@ test('client factory registers the Session panel section and matching zh/en dict
 test('host snapshot and reset routes are owner-only and reset starts a new energy baseline', { timeout: 30_000 }, async t => {
   const host = setupHost()
   t.after(() => host.dispose())
-  apply(host.ctx)
+  apply(host.ctx, Config({ electricityPriceYuanPerKwh: 0.62 }))
   assert.equal(host.routes.length, 2)
   const route = host.routes.find(item => item.path === '/system-monitor/snapshot')
   const resetRoute = host.routes.find(item => item.path === '/system-monitor/reset')
@@ -759,6 +891,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.ok('cpuPowerW' in payload.energy)
   assert.ok('gpuSupportedDevices' in payload.energy)
   assert.ok('gpuTotalDevices' in payload.energy)
+  assert.equal(payload.energy.priceYuanPerKwh, 0.62)
   assert.ok('resetAt' in payload.energy)
 
   const resetDenied = makeResponse()
@@ -820,6 +953,7 @@ test('a monitor still preparing returns an unready snapshot instead of fake zero
   assert.equal(pending.energy.supported, false)
   assert.equal(pending.energy.cpuSinceBootWh, null)
   assert.equal(pending.energy.combinedSinceBootWh, null)
+  assert.equal(pending.energy.priceYuanPerKwh, 0.5)
   const empty = emptySnapshot()
   assert.equal(empty.ready, false)
   assert.equal(empty.network.error, false)
@@ -828,6 +962,7 @@ test('a monitor still preparing returns an unready snapshot instead of fake zero
   assert.equal(empty.processes.supported, process.platform === 'win32')
   assert.equal(empty.energy.supported, false)
   assert.equal(empty.energy.combinedSinceBootWh, null)
+  assert.equal(empty.energy.priceYuanPerKwh, 0.5)
 })
 
 test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, async t => {
@@ -908,6 +1043,7 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     assert.ok(latest.energy.gpuSupportedDevices > 0)
     assert.equal(latest.energy.sinceResetWh, null)
     assert.equal(latest.energy.resetAt, null)
+    assert.equal(latest.energy.priceYuanPerKwh, 0.5)
   }
   assert.ok(latest.ts > first.ts)
   assert.ok(latest.cpu.percent >= 0 && latest.cpu.percent <= 100)

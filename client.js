@@ -7,6 +7,10 @@ window.__ModuleLoader__.load({
     const NS = 'system-monitor'
     const SNAPSHOT_ROUTE = 'system-monitor/snapshot'
     const RESET_ROUTE = 'system-monitor/reset'
+    const SETTINGS_NAMESPACE = 'system-monitor'
+    const SETTINGS_FIELD = 'electricityPriceYuanPerKwh'
+    const DEFAULT_ELECTRICITY_PRICE = 0.5
+    const MAX_ELECTRICITY_PRICE = 100
     const POLL_MS = 2000
     const FETCH_TIMEOUT_MS = 8000
     const TREND_WINDOW_MS = 60_000
@@ -107,11 +111,29 @@ window.__ModuleLoader__.load({
       energyCpuUnavailable: 'CPU 封装能量计数器不可用',
       energyGpuUnavailable: 'GPU 累计能量不可用（需要 NVIDIA Volta 或更新）',
       energyGpuPartial: 'GPU 能量只覆盖 {supported}/{total} 块显卡',
+      energyPriceLine: '电价 {value} / kWh',
+      energyCostSinceBoot: '自开机估算电费 {value}',
+      energyCostSinceReset: '自上次重置估算电费 {value}',
       powerTrendsTitle: '60 秒功耗 / 耗电趋势',
       powerTrendEnergy: '累计耗电',
       powerTrendTotal: '总功耗（CPU+GPU）',
       powerTrendCpu: 'CPU 实时功耗',
       powerTrendGpu: 'GPU 实时功耗',
+      settingsNav: '系统监控',
+      settingsTitle: '电价设置',
+      settingsDescription: '用于把 CPU+GPU 累计耗电换算成估算电费；只计 CPU 封装与 GPU，不代表整机墙插费用。',
+      settingsPriceLabel: '电价（元 / kWh）',
+      settingsPriceUnit: '元 / kWh',
+      settingsDefaultHint: '默认 0.50 元/kWh；保存后约 2 秒内反映到监控面板。',
+      settingsCurrent: '当前生效：{value}',
+      settingsLoading: '正在读取设置…',
+      settingsUnavailable: '当前部署未提供可编辑的插件设置。',
+      settingsReadOnly: '当前配置文件为只读，无法保存。',
+      settingsInvalid: '请输入 0 到 100 之间的数字。',
+      settingsSave: '保存电价',
+      settingsSaving: '保存中…',
+      settingsSaved: '已保存',
+      settingsSaveFailed: '保存失败，请重试',
       reset: '重置统计',
       resetting: '重置中…',
       resetDone: '已重置',
@@ -205,11 +227,29 @@ window.__ModuleLoader__.load({
       energyCpuUnavailable: 'CPU package energy counter unavailable',
       energyGpuUnavailable: 'GPU cumulative energy unavailable (requires NVIDIA Volta or newer)',
       energyGpuPartial: 'GPU energy covers {supported}/{total} GPUs',
+      energyPriceLine: 'Electricity price {value} / kWh',
+      energyCostSinceBoot: 'Estimated cost since boot {value}',
+      energyCostSinceReset: 'Estimated cost since reset {value}',
       powerTrendsTitle: '60s power / energy trends',
       powerTrendEnergy: 'Cumulative energy',
       powerTrendTotal: 'Total power (CPU+GPU)',
       powerTrendCpu: 'CPU power',
       powerTrendGpu: 'GPU power',
+      settingsNav: 'System monitor',
+      settingsTitle: 'Electricity price',
+      settingsDescription: 'Used to turn combined CPU+GPU energy into an estimated cost. It covers only the CPU package and GPU, not whole-machine wall power.',
+      settingsPriceLabel: 'Electricity price (CNY / kWh)',
+      settingsPriceUnit: 'CNY / kWh',
+      settingsDefaultHint: 'Default 0.50 CNY/kWh; the monitor reflects a save within about 2 seconds.',
+      settingsCurrent: 'Current: {value}',
+      settingsLoading: 'Loading settings…',
+      settingsUnavailable: 'This deployment does not provide an editable plugin setting for the electricity price.',
+      settingsReadOnly: 'This configuration document is read-only.',
+      settingsInvalid: 'Enter a number between 0 and 100.',
+      settingsSave: 'Save electricity price',
+      settingsSaving: 'Saving…',
+      settingsSaved: 'Saved',
+      settingsSaveFailed: 'Could not save; try again',
       reset: 'Reset stats',
       resetting: 'Resetting…',
       resetDone: 'Stats reset',
@@ -234,7 +274,7 @@ window.__ModuleLoader__.load({
 .dsh-sysmon--notice {
   gap: 0;
   padding: 4px 6px 2px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
 }
@@ -260,7 +300,7 @@ window.__ModuleLoader__.load({
   background: var(--dsw-alias-state-success-primary);
 }
 .dsh-sysmon__summary--idle .dsh-sysmon__dot {
-  background: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-label-secondary);
 }
 .dsh-sysmon__summary--warn {
   color: var(--dsw-alias-state-warn-primary);
@@ -297,9 +337,20 @@ window.__ModuleLoader__.load({
   text-align: start;
   cursor: pointer;
 }
-.dsh-sysmon__row:hover,
-.dsh-sysmon__row[aria-expanded='true'] {
+.dsh-sysmon__row:hover {
   background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-sysmon__row[aria-expanded='true'] {
+  border-radius: var(--dsw-radius-sm) var(--dsw-radius-sm) 0 0;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: inset 3px 0 0 var(--dsw-alias-brand-primary), inset 0 0 0 1px var(--dsw-alias-border-l2);
+}
+.dsh-sysmon__row[aria-expanded='true'] .dsh-sysmon__label {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+}
+.dsh-sysmon__row[aria-expanded='true'] .dsh-sysmon__chevron {
+  color: var(--dsw-alias-brand-primary);
 }
 .dsh-sysmon__row:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
@@ -365,14 +416,19 @@ window.__ModuleLoader__.load({
   flex: none;
   width: 12px;
   height: 12px;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 .dsh-sysmon__body {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 1px 6px 5px;
+  margin: 0 0 2px;
+  padding: 6px 8px 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-top-color: var(--dsw-alias-border-l2);
+  border-radius: 0 0 var(--dsw-radius-sm) var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
 }
 .dsh-sysmon__bar {
   height: 4px;
@@ -395,7 +451,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon__detail {
   min-width: 0;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 17px;
   overflow-wrap: anywhere;
@@ -457,7 +513,7 @@ window.__ModuleLoader__.load({
   white-space: nowrap;
 }
 .dsh-sysmon__powerStats {
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 16px;
 }
@@ -500,7 +556,7 @@ window.__ModuleLoader__.load({
   align-items: center;
   gap: 6px;
   padding: 4px 6px 0;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 16px;
 }
@@ -524,7 +580,7 @@ window.__ModuleLoader__.load({
   border: 0;
   border-radius: var(--dsw-radius-sm);
   background: transparent;
-  color: var(--dsw-alias-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 11px;
   line-height: 16px;
@@ -541,6 +597,103 @@ window.__ModuleLoader__.load({
 .dsh-sysmon__resetButton:disabled {
   cursor: default;
   opacity: .55;
+}
+.dsh-sysmonSettings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  max-width: 560px;
+  padding: 2px 2px 12px;
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-sysmonSettings__heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+.dsh-sysmonSettings__hint {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.dsh-sysmonSettings__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dsh-sysmonSettings__label {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-sysmonSettings__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dsh-sysmonSettings__input {
+  box-sizing: border-box;
+  width: 120px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+}
+.dsh-sysmonSettings__input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmonSettings__input:disabled {
+  opacity: .6;
+}
+.dsh-sysmonSettings__unit {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-sysmonSettings__button {
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.dsh-sysmonSettings__button:hover {
+  border-color: var(--dsw-alias-brand-primary);
+}
+.dsh-sysmonSettings__button:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmonSettings__button:disabled {
+  cursor: default;
+  opacity: .55;
+}
+.dsh-sysmonSettings__status {
+  min-height: 18px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-sysmonSettings__status--error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmonSettings__status--success {
+  color: var(--dsw-alias-state-success-primary);
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-sysmon__fill {
@@ -597,6 +750,31 @@ window.__ModuleLoader__.load({
         return `${trimFixed(wattHours, digits)} Wh`
       }
       return `${trimFixed(wattHours / 1000, 2)} kWh`
+    }
+
+    function formatYuan(value) {
+      if (!isFiniteNumber(value) || value < 0) return '—'
+      return `¥${value.toFixed(2)}`
+    }
+
+    function formatCost(value) {
+      if (!isFiniteNumber(value) || value < 0) return '—'
+      if (value === 0) return '¥0.00'
+      if (value < 0.01) return '<¥0.01'
+      return `¥${value.toFixed(2)}`
+    }
+
+    function formatPriceInput(value) {
+      if (!isFiniteNumber(value)) return ''
+      return trimFixed(value, 2)
+    }
+
+    function parsePriceInput(value) {
+      const trimmed = String(value ?? '').trim()
+      if (trimmed === '') return null
+      const price = Number(trimmed)
+      if (!Number.isFinite(price) || price < 0 || price > MAX_ELECTRICITY_PRICE) return null
+      return Math.round(price * 100) / 100
     }
 
     function formatWatts(watts) {
@@ -1157,6 +1335,14 @@ window.__ModuleLoader__.load({
         ? energy.sinceResetWh
         : null
       const energyValueWh = energySupported ? (energySinceResetWh ?? energyCombinedWh) : null
+      const electricityPrice = isFiniteNumber(energy.priceYuanPerKwh)
+        ? Math.max(0, Math.min(MAX_ELECTRICITY_PRICE, energy.priceYuanPerKwh))
+        : DEFAULT_ELECTRICITY_PRICE
+      const energyCostSinceBoot = energySupported ? (energyCombinedWh / 1000) * electricityPrice : null
+      const energyCostSinceReset = energySinceResetWh !== null
+        ? (energySinceResetWh / 1000) * electricityPrice
+        : null
+      const energyCost = energyCostSinceReset ?? energyCostSinceBoot
       const gpuPowerW = sumGpuPowerW(gpus)
       const cpuPowerW = finiteNumberOrNull(energy.cpuPowerW)
       const totalPowerW = cpuPowerW !== null && gpuPowerW !== null ? cpuPowerW + gpuPowerW : null
@@ -1585,6 +1771,7 @@ window.__ModuleLoader__.load({
 
       const energyDetails = [t('energyScope')]
       if (energySupported) {
+        energyDetails.push(t('energyPriceLine', { value: formatYuan(electricityPrice) }))
         if (energyCpuSupported) {
           energyDetails.push(t('energyCpuLine', { value: formatEnergy(energyCpuWh) }))
         } else {
@@ -1598,8 +1785,14 @@ window.__ModuleLoader__.load({
         if (energyCpuSupported && energyGpuSupported) {
           energyDetails.push(t('energyCombinedLine', { value: formatEnergy(energyCombinedWh) }))
         }
+        if (energyCostSinceBoot !== null) {
+          energyDetails.push(t('energyCostSinceBoot', { value: formatCost(energyCostSinceBoot) }))
+        }
         if (energySinceResetWh !== null) {
           energyDetails.push(t('energySinceReset', { value: formatEnergy(energySinceResetWh) }))
+        }
+        if (energyCostSinceReset !== null) {
+          energyDetails.push(t('energyCostSinceReset', { value: formatCost(energyCostSinceReset) }))
         }
         if (isFiniteNumber(energy.resetAt)) {
           energyDetails.push(t('energyResetAt', { time: formatResetTime(energy.resetAt) }))
@@ -1626,7 +1819,7 @@ window.__ModuleLoader__.load({
       const energyValueText = energySupported
         ? t(energySinceResetWh !== null ? 'energyResetShort' : 'energyTotalShort', {
           value: formatEnergy(energyValueWh),
-        })
+        }) + ` · ${formatCost(energyCost)}`
         : '—'
       const powerTrendRows = []
       if (energySupported || energyPoints.length > 0) {
@@ -1713,6 +1906,115 @@ window.__ModuleLoader__.load({
         }, sections))
     }
 
+    function SystemMonitorSettings({ t, configForm }) {
+      const initialSnapshot = configForm.getSnapshot()
+      const initialPrice = initialSnapshot?.value?.electricityPriceYuanPerKwh
+      const [snapshot, setSnapshot] = React.useState(initialSnapshot)
+      const [draft, setDraft] = React.useState(() => formatPriceInput(
+        isFiniteNumber(initialPrice) ? initialPrice : DEFAULT_ELECTRICITY_PRICE,
+      ))
+      const [saving, setSaving] = React.useState(false)
+      const [notice, setNotice] = React.useState(null)
+
+      React.useEffect(() => {
+        const sync = () => setSnapshot(configForm.getSnapshot())
+        sync()
+        return configForm.subscribe(sync)
+      }, [configForm])
+
+      const configuredPrice = snapshot?.value?.electricityPriceYuanPerKwh
+      const serverPrice = isFiniteNumber(configuredPrice) ? configuredPrice : DEFAULT_ELECTRICITY_PRICE
+      React.useEffect(() => {
+        setDraft(formatPriceInput(serverPrice))
+      }, [serverPrice])
+
+      const save = async () => {
+        const price = parsePriceInput(draft)
+        if (price === null) {
+          setNotice({ kind: 'error', text: t('settingsInvalid') })
+          return
+        }
+        setSaving(true)
+        setNotice(null)
+        try {
+          const accepted = await configForm.set(SETTINGS_FIELD, price)
+          if (accepted) {
+            setNotice({ kind: 'success', text: t('settingsSaved') })
+            setDraft(formatPriceInput(price))
+          } else {
+            setNotice({ kind: 'error', text: t('settingsSaveFailed') })
+          }
+        } catch {
+          setNotice({ kind: 'error', text: t('settingsSaveFailed') })
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const status = snapshot?.status
+      if (status !== 'ready') {
+        return h(React.Fragment, null,
+          h('style', null, STYLE),
+          h('div', { className: 'dsh-sysmonSettings' },
+            h('div', { className: 'dsh-sysmonSettings__heading' }, t('settingsNav')),
+            h('p', { className: 'dsh-sysmonSettings__status' },
+              t(status === 'unavailable' ? 'settingsUnavailable' : 'settingsLoading'))))
+      }
+
+      const writable = snapshot.writable !== false
+      return h(React.Fragment, null,
+        h('style', null, STYLE),
+        h('div', {
+          className: 'dsh-sysmonSettings',
+          role: 'group',
+          'aria-label': t('settingsNav'),
+          'data-dsh-system-monitor-settings': '',
+        },
+        h('div', { className: 'dsh-sysmonSettings__heading' }, t('settingsTitle')),
+        h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDescription')),
+        h('label', { className: 'dsh-sysmonSettings__field' },
+          h('span', { className: 'dsh-sysmonSettings__label' }, t('settingsPriceLabel')),
+          h('span', { className: 'dsh-sysmonSettings__row' },
+            h('input', {
+              type: 'number',
+              min: 0,
+              max: MAX_ELECTRICITY_PRICE,
+              step: 0.01,
+              inputMode: 'decimal',
+              className: 'dsh-sysmonSettings__input',
+              'data-field': SETTINGS_FIELD,
+              'aria-invalid': notice?.kind === 'error' ? 'true' : undefined,
+              value: draft,
+              disabled: saving || !writable,
+              onChange: event => {
+                setDraft(event.target.value)
+                if (notice !== null) setNotice(null)
+              },
+            }),
+            h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsPriceUnit')))),
+        h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsCurrent', {
+          value: `${formatYuan(serverPrice)} / kWh`,
+        })),
+        h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDefaultHint')),
+        h('div', { className: 'dsh-sysmonSettings__row' },
+          h('button', {
+            type: 'button',
+            className: 'dsh-sysmonSettings__button',
+            'data-action': 'save-price',
+            disabled: saving || !writable,
+            onClick: () => { void save() },
+          }, saving ? t('settingsSaving') : t('settingsSave'))),
+        notice !== null
+          ? h('p', {
+            className: `dsh-sysmonSettings__status dsh-sysmonSettings__status--${notice.kind}`,
+            role: notice.kind === 'error' ? 'alert' : 'status',
+          }, notice.text)
+          : null,
+        writable
+          ? null
+          : h('p', { className: 'dsh-sysmonSettings__status dsh-sysmonSettings__status--error' }, t('settingsReadOnly'))))
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -1730,6 +2032,19 @@ window.__ModuleLoader__.load({
           label: () => labelText('title'),
           locale: NS,
         }, SystemMonitorPanelWithStore))
+        if (typeof ctx.inject === 'function') {
+          ctx.inject(['configForms'], scope => {
+            const configForm = scope.configForms.get(SETTINGS_NAMESPACE)
+            scope.slots.inject('settings.section', () => scope.slots.register({
+              name: 'settings.section',
+              id: 'system-monitor',
+              order: 30,
+              label: () => labelText('settingsNav'),
+              locale: NS,
+              inject: () => ({ configForm }),
+            }, SystemMonitorSettings))
+          })
+        }
       },
     }
   },
