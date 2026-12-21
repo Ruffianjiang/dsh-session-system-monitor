@@ -15,7 +15,16 @@ import {
   parseProcNetDev,
   perCoreCpuUsage,
 } from '../lib/monitor.js'
-import { apply, Config, DEFAULT_ELECTRICITY_PRICE, normalizeElectricityPrice } from '../index.js'
+import {
+  apply,
+  Config,
+  DEFAULT_ELECTRICITY_PRICE,
+  normalizeAlertDuration,
+  normalizeAlertThreshold,
+  normalizeElectricityPrice,
+  normalizeSamplingInterval,
+} from '../index.js'
+import { AlertEngine, DEFAULT_ALERT_SETTINGS, MonitorHistory, makeHistorySample } from '../lib/history.js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -236,7 +245,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.4.0')
+  assert.equal(pkg.version, '1.5.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -244,6 +253,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.homepage, 'https://github.com/Ruffianjiang/dsh-session-system-monitor#readme')
   assert.equal(pkg.engines.dsh, '^0.3.0-rc.3')
   assert.equal(pkg.dependencies['@deepseek-ai/schemastery'], '~3.20.1')
+  assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
   for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'README.md', 'LICENSE', '.gitignore']) {
@@ -260,11 +270,22 @@ test('package metadata and referenced local assets are present', () => {
   }
 })
 
-test('electricity price Config is volatile with a 0.5 CNY/kWh default', () => {
+test('monitor Config is volatile with sensible alert, sampling, visibility, and price defaults', () => {
   assert.equal(DEFAULT_ELECTRICITY_PRICE, 0.5)
   const parsed = Config({})
   assert.equal(typeof parsed.electricityPriceYuanPerKwh.get, 'function')
   assert.equal(parsed.electricityPriceYuanPerKwh.get(), 0.5)
+  assert.equal(parsed.samplingIntervalSeconds.get(), 2)
+  assert.equal(parsed.alertCpuEnabled.get(), true)
+  assert.equal(parsed.cpuThresholdPercent.get(), 85)
+  assert.equal(parsed.cpuDurationSeconds.get(), 300)
+  assert.equal(parsed.memoryPressureThresholdPercent.get(), 85)
+  assert.equal(parsed.memoryDurationSeconds.get(), 300)
+  assert.equal(parsed.diskThresholdPercent.get(), 90)
+  assert.equal(parsed.gpuThresholdPercent.get(), 90)
+  assert.equal(parsed.gpuDurationSeconds.get(), 300)
+  assert.equal(parsed.showCpu.get(), true)
+  assert.equal(parsed.showProcesses.get(), true)
   const configured = Config({ electricityPriceYuanPerKwh: 0.62 })
   assert.equal(configured.electricityPriceYuanPerKwh.get(), 0.62)
   const serialized = JSON.stringify(Config.toJSON())
@@ -277,6 +298,200 @@ test('electricity price Config is volatile with a 0.5 CNY/kWh default', () => {
   assert.equal(normalizeElectricityPrice(-0.01), 0.5)
   assert.equal(normalizeElectricityPrice(100.01), 0.5)
   assert.equal(normalizeElectricityPrice(12.345), 12.35)
+  assert.equal(normalizeSamplingInterval(undefined), 2)
+  assert.equal(normalizeSamplingInterval(5), 5)
+  assert.equal(normalizeSamplingInterval(0), 2)
+  assert.equal(normalizeSamplingInterval(99), 2)
+  assert.equal(normalizeAlertThreshold(90, 85), 90)
+  assert.equal(normalizeAlertThreshold(0, 85), 85)
+  assert.equal(normalizeAlertThreshold(101, 85), 85)
+  assert.equal(normalizeAlertDuration(undefined, 300), 300)
+  assert.equal(normalizeAlertDuration(5, 300), 300)
+  assert.equal(normalizeAlertDuration(900, 300), 900)
+})
+
+function syntheticSnapshot(ts, {
+  cpu = 10,
+  availableBytes = 500,
+  totalBytes = 1000,
+  committedBytes = 0,
+  commitLimitBytes = 1000,
+  disks = [{ id: 'C:', percent: 50, freeBytes: 500 }],
+  gpus = [{ percent: 10, temperatureC: 50, powerW: 10, powerLimitW: 100 }],
+} = {}) {
+  return {
+    ts,
+    cpu: { percent: cpu },
+    memory: {
+      totalBytes,
+      availableBytes,
+      usedBytes: totalBytes - availableBytes,
+      percent: ((totalBytes - availableBytes) / totalBytes) * 100,
+      committedBytes,
+      commitLimitBytes,
+    },
+    disks,
+    gpu: { gpus },
+    network: { downBps: 0, upBps: 0 },
+    energy: { cpuPowerW: 1, combinedSinceBootWh: 0, sinceResetWh: 0 },
+  }
+}
+
+function makeAlertEvent(ruleId, overrides = {}) {
+  const now = Date.now()
+  const threshold = ruleId === 'gpuPower' ? 95 : ruleId === 'disk' ? 90 : 85
+  return {
+    id: `${ruleId}-event`,
+    ruleId,
+    scope: ruleId === 'disk' ? 'C:' : ruleId === 'gpuTemp' || ruleId === 'gpuPower' ? 'gpu' : 'system',
+    conditionKey: ruleId === 'disk' ? 'disk:C:' : ruleId,
+    severity: 'warning',
+    startedAt: now - 60_000,
+    lastSeenAt: now,
+    endedAt: null,
+    peak: threshold + 2,
+    lastValue: threshold + 2,
+    threshold,
+    windowSeconds: ['cpu', 'memory', 'gpu'].includes(ruleId) ? 300 : null,
+    ...overrides,
+  }
+}
+
+test('MonitorHistory keeps 5m/15m raw windows and a one-hour minute series', () => {
+  const base = 1_800_000_000_000
+  const history = new MonitorHistory({ rawRetentionMs: 16 * 60_000, minuteRetentionMs: 60 * 60_000 })
+  let lastAdded = null
+  for (let index = 0; index < 420; index += 1) {
+    const sample = syntheticSnapshot(base + index * 10_000, { cpu: index % 2 === 0 ? 25 : 35 })
+    lastAdded = history.add(sample)
+    assert.ok(lastAdded)
+  }
+  const sample = makeHistorySample(syntheticSnapshot(base + 4_200_000, {
+    availableBytes: 100,
+    totalBytes: 1000,
+    committedBytes: 900,
+    commitLimitBytes: 1000,
+  }))
+  assert.equal(sample.cpu, 10)
+  assert.equal(sample.memoryPressure, 90)
+  assert.equal(sample.gpuTemperatureC, 50)
+  assert.equal(sample.gpuPowerPercent, 10)
+  const raw = history.samplesFor('5m')
+  assert.ok(raw.length > 20)
+  assert.ok(raw.length < 80)
+  assert.ok(raw.every(item => Number.isFinite(item.t)))
+  const long = history.samplesFor('1h')
+  assert.ok(long.length >= 55 && long.length <= 61)
+  assert.ok(long.every((item, index) => index === 0 || item.t > long[index - 1].t))
+  assert.ok(history.rawSamples().length > 80)
+  assert.ok(history.samplesFor('15m').length > raw.length)
+  assert.ok(history.drainExpiredMinuteKeys().length > 0)
+})
+
+test('AlertEngine opens, escalates, and resolves sustained and immediate events', () => {
+  const base = 1_800_000_000_000
+  const settings = {
+    samplingIntervalSeconds: 10,
+    alerts: {
+      ...DEFAULT_ALERT_SETTINGS.alerts,
+      cpu: { enabled: true, thresholdPercent: 80, durationSeconds: 30 },
+      memory: { ...DEFAULT_ALERT_SETTINGS.alerts.memory, enabled: false },
+      disk: { enabled: true, thresholdPercent: 90 },
+      gpu: { ...DEFAULT_ALERT_SETTINGS.alerts.gpu, enabled: false },
+      gpuTemp: { ...DEFAULT_ALERT_SETTINGS.alerts.gpuTemp, enabled: false },
+      gpuPower: { ...DEFAULT_ALERT_SETTINGS.alerts.gpuPower, enabled: false },
+    },
+  }
+  const history = new MonitorHistory()
+  let nextId = 0
+  const changed = []
+  const alerts = new AlertEngine({
+    history,
+    getSettings: () => settings,
+    createId: () => `test_event_${++nextId}`,
+    onChange: event => changed.push(event),
+  })
+  const step = (offset, options) => {
+    const snapshot = syntheticSnapshot(base + offset, options)
+    history.add(snapshot)
+    alerts.evaluate(snapshot)
+  }
+
+  step(0, { cpu: 90 })
+  step(10_000, { cpu: 90 })
+  step(20_000, { cpu: 90 })
+  assert.equal(alerts.snapshot().activeCount, 0)
+  step(30_000, { cpu: 90 })
+  let active = alerts.snapshot().active
+  assert.equal(active.length, 1)
+  assert.equal(active[0].ruleId, 'cpu')
+  assert.equal(active[0].severity, 'critical')
+  assert.equal(active[0].startedAt, base + 30_000)
+  assert.ok(changed.some(event => event.id === active[0].id))
+
+  step(40_000, { cpu: 90 })
+  step(50_000, { cpu: 0 })
+  assert.equal(alerts.snapshot().activeCount, 0)
+  const cpuEvents = alerts.recentEvents().filter(event => event.ruleId === 'cpu')
+  assert.equal(cpuEvents.length, 1)
+  assert.equal(cpuEvents[0].endedAt, base + 50_000)
+
+  step(60_000, { cpu: 50, disks: [{ id: 'C:', percent: 92, freeBytes: 500 }] })
+  active = alerts.snapshot().active
+  assert.equal(active.length, 1)
+  assert.equal(active[0].ruleId, 'disk')
+  assert.equal(active[0].severity, 'warning')
+  step(70_000, { cpu: 50, disks: [{ id: 'C:', percent: 96, freeBytes: 500 }] })
+  active = alerts.snapshot().active
+  assert.equal(active[0].severity, 'critical')
+  step(80_000, { cpu: 50, disks: [{ id: 'C:', percent: 84, freeBytes: 500 }] })
+  assert.equal(alerts.snapshot().activeCount, 0)
+  assert.equal(alerts.recentEvents().filter(event => event.ruleId === 'disk').length, 1)
+  assert.equal(alerts.recentEvents().filter(event => event.ruleId === 'disk')[0].endedAt, base + 80_000)
+
+  // Resetting closes active events without deleting their recorded history.
+  step(90_000, { cpu: 50, disks: [{ id: 'C:', percent: 99, freeBytes: 500 }] })
+  const activeBeforeReset = alerts.snapshot().active
+  assert.equal(activeBeforeReset.length, 1)
+  alerts.reset(base + 95_000)
+  assert.equal(alerts.snapshot().activeCount, 0)
+  assert.equal(alerts.recentEvents().filter(event => event.id === activeBeforeReset[0].id)[0].endedAt, base + 95_000)
+})
+
+test('AlertEngine rehydrates unfinished events as resolved after a Host restart', () => {
+  const base = 1_800_000_000_000
+  const settings = {
+    samplingIntervalSeconds: 10,
+    alerts: {
+      ...DEFAULT_ALERT_SETTINGS.alerts,
+      cpu: { ...DEFAULT_ALERT_SETTINGS.alerts.cpu, enabled: false },
+      memory: { ...DEFAULT_ALERT_SETTINGS.alerts.memory, enabled: false },
+      disk: { ...DEFAULT_ALERT_SETTINGS.alerts.disk, enabled: false },
+      gpu: { ...DEFAULT_ALERT_SETTINGS.alerts.gpu, enabled: false },
+      gpuTemp: { ...DEFAULT_ALERT_SETTINGS.alerts.gpuTemp, enabled: false },
+      gpuPower: { ...DEFAULT_ALERT_SETTINGS.alerts.gpuPower, enabled: false },
+    },
+  }
+  const history = new MonitorHistory()
+  const alerts = new AlertEngine({ history, getSettings: () => settings, now: () => base + 120_000 })
+  alerts.restoreEvents([{
+    id: 'persisted',
+    ruleId: 'disk',
+    scope: 'C:',
+    conditionKey: 'disk:C:',
+    severity: 'warning',
+    startedAt: base,
+    lastSeenAt: base + 60_000,
+    endedAt: null,
+    peak: 94,
+    lastValue: 92,
+    threshold: 90,
+    windowSeconds: null,
+  }])
+  assert.equal(alerts.snapshot().activeCount, 0)
+  const restored = alerts.recentEvents().find(event => event.id === 'persisted')
+  assert.ok(restored)
+  assert.equal(restored.endedAt, base + 60_000)
 })
 
 test('client factory registers the Session panel section and matching zh/en dictionaries', async () => {
@@ -302,15 +517,38 @@ test('client factory registers the Session panel section and matching zh/en dict
   const registrations = new Map()
   const slotKeys = []
   const cleanups = []
-  let configuredPrice = 0.62
+  const defaultSettings = {
+    electricityPriceYuanPerKwh: 0.5,
+    samplingIntervalSeconds: 2,
+    alertCpuEnabled: true,
+    cpuThresholdPercent: 85,
+    cpuDurationSeconds: 300,
+    alertMemoryEnabled: true,
+    memoryPressureThresholdPercent: 85,
+    memoryDurationSeconds: 300,
+    alertDiskEnabled: true,
+    diskThresholdPercent: 90,
+    alertGpuEnabled: true,
+    gpuThresholdPercent: 90,
+    gpuDurationSeconds: 300,
+    showCpu: true,
+    showMemory: true,
+    showDisks: true,
+    showGpu: true,
+    showNetwork: true,
+    showProcesses: true,
+    showEnergy: true,
+  }
+  let settingsValues = { ...defaultSettings, electricityPriceYuanPerKwh: 0.62 }
   let settingsRevision = 1
   const settingsListeners = new Set()
+  const settingsMutations = []
   const settingsForm = {
     getSnapshot() {
       return {
         status: 'ready',
-        value: { electricityPriceYuanPerKwh: configuredPrice },
-        base: { electricityPriceYuanPerKwh: 0.5 },
+        value: { ...settingsValues },
+        base: { ...defaultSettings },
         user: null,
         revision: settingsRevision,
         writable: true,
@@ -320,16 +558,16 @@ test('client factory registers the Session panel section and matching zh/en dict
       settingsListeners.add(listener)
       return () => settingsListeners.delete(listener)
     },
-    async set(field, value) {
-      assert.equal(field, 'electricityPriceYuanPerKwh')
-      configuredPrice = value
-      settingsRevision += 1
-      for (const listener of [...settingsListeners]) listener()
-      return true
-    },
-    async unset(field) {
-      assert.equal(field, 'electricityPriceYuanPerKwh')
-      configuredPrice = 0.5
+    async mutate(operations) {
+      settingsMutations.push(operations)
+      for (const operation of operations) {
+        assert.equal(operation.path.length, 1)
+        const field = operation.path[0]
+        if (operation.op === 'set') settingsValues = { ...settingsValues, [field]: operation.value }
+        else if (operation.op === 'unset') {
+          settingsValues = { ...settingsValues, [field]: defaultSettings[field] }
+        }
+      }
       settingsRevision += 1
       for (const listener of [...settingsListeners]) listener()
       return true
@@ -399,6 +637,10 @@ test('client factory registers the Session panel section and matching zh/en dict
   assert.ok(usedLocaleKeys.size > 0)
   assert.match(clientSource, /\.dsh-sysmon__row\[aria-expanded='true'\] \{[^}]*box-shadow: inset 3px 0 0 var\(--dsw-alias-brand-primary\)/)
   assert.match(clientSource, /\.dsh-sysmon__body \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/)
+  assert.match(clientSource, /\.dsh-sysmon__row \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/)
+  assert.match(clientSource, /\.dsh-sysmon__summary \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/)
+  assert.match(clientSource, /\.dsh-sysmon__value \{[^}]*text-align: center;/)
+  assert.match(clientSource, /points: energyPoints,/)
   assert.doesNotMatch(clientSource, /--dsw-alias-label-tertiary/)
   for (const key of usedLocaleKeys) {
     assert.equal(typeof dictionaries.en[key], 'string', `missing English locale key: ${key}`)
@@ -480,11 +722,42 @@ test('client factory registers the Session panel section and matching zh/en dict
       gpuSupportedDevices: 1,
       gpuTotalDevices: 1,
       priceYuanPerKwh: 0.62,
+      monitorStartedAt: Date.now() - 3_600_000,
+      observedMs: 3_600_000,
+      cpuBootAt: Date.now() - 7_200_000,
       resetAt: null,
+    },
+    alerts: {
+      level: 'normal',
+      activeCount: 0,
+      active: [],
+    },
+    preferences: {
+      samplingIntervalSeconds: 2,
+      visible: {
+        cpu: true,
+        memory: true,
+        disks: true,
+        gpu: true,
+        network: true,
+        processes: true,
+        energy: true,
+      },
+      thresholds: {
+        cpu: 85,
+        memory: 85,
+        disk: 90,
+        gpu: 90,
+        gpuTemp: 85,
+        gpuPower: 95,
+      },
     },
   }
   let fetchCalls = []
   let resetCalls = []
+  let historyCalls = []
+  let hostHistorySamples = []
+  let hostHistoryEvents = []
   let snapshotTs = 0
   const previousFetch = globalThis.fetch
   globalThis.fetch = async (url, options) => {
@@ -492,6 +765,22 @@ test('client factory registers the Session panel section and matching zh/en dict
     if (url === 'system-monitor/reset') {
       resetCalls.push({ url, options })
       return { ok: true, status: 200, async json() { return { ok: true, resetAt: Date.now() } } }
+    }
+    if (url.startsWith('system-monitor/history?')) {
+      historyCalls.push({ url, options })
+      const window = new URL(url, 'http://localhost').searchParams.get('window')
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            now: snapshotTs,
+            window,
+            samples: hostHistorySamples,
+            events: hostHistoryEvents,
+          }
+        },
+      }
     }
     return {
       ok: true,
@@ -516,9 +805,12 @@ test('client factory registers the Session panel section and matching zh/en dict
     const loadingView = harness.collect(harness.expand(loadingTree))
     assert.match(loadingView.text.join(' '), /Reading system stats/)
     await sleep(5)
-    assert.equal(fetchCalls.length, 1)
+    assert.ok(fetchCalls.length >= 1)
     assert.equal(fetchCalls[0].url, 'system-monitor/snapshot')
     assert.equal(fetchCalls[0].options.cache, 'no-store')
+    assert.equal(historyCalls.length, 1)
+    assert.equal(historyCalls[0].url, 'system-monitor/history?window=60s')
+    assert.equal(historyCalls[0].options.cache, 'no-store')
 
     const dataTree = harness.render(Component, { t })
     const dataNodes = harness.expand(dataTree)
@@ -534,7 +826,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(text, /GPU/)
     assert.match(text, /10%/)
     assert.match(text, /↓ 1\.17 KB\/s ↑ 300 B\/s/)
-    assert.match(text, /CPU\+GPU energy \(not whole PC\)/)
+    assert.match(text, /Energy \(not whole PC\)/)
     assert.match(text, /Total 7\.55 kWh · ¥4\.68/)
     assert.match(text, /Live · updates every 2 seconds/)
     assert.ok(dataView.labels.some(label => label.includes('System monitor, updates every 2 seconds')))
@@ -576,7 +868,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /CPU\+GPU combined 7\.55 kWh/)
     assert.match(openedText, /Electricity price ¥0\.62 \/ kWh/)
     assert.match(openedText, /Estimated cost since boot ¥4\.68/)
-    assert.match(openedText, /60s power \/ energy trends/)
+    assert.match(openedText, /Monitoring started .* · 1h 0m 0s elapsed/)
+    assert.match(openedText, /System booted around .*; CPU energy counts from boot/)
+    assert.match(openedText, /GPU energy counts from driver load/)
+    assert.match(openedText, /Power \/ energy trends/)
     assert.match(openedText, /Cumulative energy/)
     assert.match(openedText, /Total power \(CPU\+GPU\)/)
     assert.match(openedText, /CPU power/)
@@ -638,6 +933,18 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.doesNotMatch(pendingView.text.join(' '), /25%/)
 
     restartClient()
+    const gpuTempAlert = makeAlertEvent('gpuTemp', {
+      id: 'gpu-temp-event',
+      severity: 'critical',
+      lastValue: 90,
+      peak: 90,
+    })
+    const gpuPowerAlert = makeAlertEvent('gpuPower', {
+      id: 'gpu-power-event',
+      severity: 'critical',
+      lastValue: 99,
+      peak: 99,
+    })
     globalThis.fetch = async () => ({
       ok: true,
       status: 200,
@@ -679,6 +986,11 @@ test('client factory registers the Session panel section and matching zh/en dict
               powerLimitW: 100,
             }],
           },
+          alerts: {
+            level: 'critical',
+            activeCount: 2,
+            active: [gpuTempAlert, gpuPowerAlert],
+          },
         }
       },
     })
@@ -687,8 +999,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     const hotTree = harness.render(Component, { t })
     const hotNodes = harness.expand(hotTree)
     const hotSummary = harness.collect(hotNodes).text.join(' ')
-    assert.match(hotSummary, /GPU temperature high \(90°C\)/)
-    assert.match(hotSummary, /1 more/)
+    assert.match(hotSummary, /Critical: 2/)
+    assert.match(hotSummary, /GPU temperature is high: 90°C \(threshold 85°C\)/)
+    assert.match(hotSummary, /GPU power is near its limit: 99% \(threshold 95%\)/)
     const hotGpuButton = collectNodes(hotNodes, node => node.type === 'button')
       .find(button => button.props['data-metric'] === 'gpu-0')
     assert.ok(hotGpuButton)
@@ -704,7 +1017,28 @@ test('client factory registers the Session panel section and matching zh/en dict
     let fakePayload = { ...responseData, cpu: { ...responseData.cpu, percent: 90 } }
     try {
       Date.now = () => fakeNow
-      globalThis.fetch = async () => {
+      const cpuAlert = makeAlertEvent('cpu', {
+        id: 'cpu-event',
+        severity: 'critical',
+        startedAt: fakeNow - 300_000,
+        lastSeenAt: fakeNow,
+        lastValue: 90,
+        peak: 90,
+      })
+      fakePayload = {
+        ...fakePayload,
+        alerts: { level: 'critical', activeCount: 1, active: [cpuAlert] },
+      }
+      globalThis.fetch = async url => {
+        if (typeof url === 'string' && url.startsWith('system-monitor/history?')) {
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return { now: fakeNow, window: '60s', samples: [], events: [] }
+            },
+          }
+        }
         fakeNow += 5000
         return {
           ok: true,
@@ -724,7 +1058,8 @@ test('client factory registers the Session panel section and matching zh/en dict
       const warningTree = harness.render(Component, { t })
       const warningNodes = harness.expand(warningTree)
       const warningText = harness.collect(warningNodes).text.join(' ')
-      assert.match(warningText, /CPU busy for /)
+      assert.match(warningText, /Critical: 1/)
+      assert.match(warningText, /CPU sustained high usage: 90% \(threshold 85%\)/)
       const sparkLines = collectNodes(warningNodes, node => node.type === 'polyline')
       assert.ok(sparkLines.length >= 5)
       assert.ok(sparkLines.every(line => !line.props.points.includes('NaN')))
@@ -760,6 +1095,93 @@ test('client factory registers the Session panel section and matching zh/en dict
       globalThis.setTimeout = originalSetTimeout
     }
 
+    responseData.preferences.visible.network = false
+    responseData.preferences.visible.processes = false
+    restartClient()
+    const rangeBase = Date.now()
+    const rangeSample = (offset, cpu) => makeHistorySample({
+      ...responseData,
+      ts: rangeBase + offset,
+      cpu: { ...responseData.cpu, percent: cpu },
+    })
+    const rangeHistoryCalls = []
+    let rangeEvents = []
+    globalThis.fetch = async (url, options) => {
+      if (url.startsWith('system-monitor/history?')) {
+        rangeHistoryCalls.push({ url, options })
+        const window = new URL(url, 'http://localhost').searchParams.get('window')
+        const samples = window === '60s'
+          ? [rangeSample(-30_000, 25), rangeSample(0, 25)]
+          : window === '15m'
+            ? [rangeSample(-15 * 60_000, 50), rangeSample(0, 90)]
+            : []
+        return {
+          ok: true,
+          status: 200,
+          async json() { return { now: rangeBase, window, samples, events: rangeEvents } },
+        }
+      }
+      return { ok: true, status: 200, async json() { return { ...responseData, ts: Date.now() } } }
+    }
+    harness.render(Component, { t })
+    await sleep(20)
+    let rangeTree = harness.render(Component, { t })
+    let rangeNodes = harness.expand(rangeTree)
+    let rangeText = harness.collect(rangeNodes).text.join(' ')
+    let rangeButtons = collectNodes(rangeNodes, node => (
+      node.type === 'button' && typeof node.props['data-metric'] === 'string'
+    ))
+    assert.equal(rangeButtons.length, 5)
+    assert.ok(rangeButtons.every(button => button.props['data-metric'] !== 'network'))
+    assert.match(rangeText, /Running normally/)
+    const rangeSelect = collectNodes(rangeNodes, node => (
+      node.type === 'select' && node.props['data-action'] === 'trend-range'
+    ))[0]
+    assert.ok(rangeSelect)
+    assert.deepEqual(
+      collectNodes(rangeSelect, node => node.type === 'option').map(option => option.props.value),
+      ['60s', '5m', '15m', '1h'],
+    )
+    rangeSelect.props.onChange({ target: { value: '15m' } })
+    await sleep(20)
+    rangeTree = harness.render(Component, { t })
+    rangeNodes = harness.expand(rangeTree)
+    assert.ok(rangeHistoryCalls.some(call => call.url === 'system-monitor/history?window=15m'))
+    let cpuMetric = collectNodes(rangeNodes, node => (
+      node.type === 'button' && node.props['data-metric'] === 'cpu'
+    ))[0]
+    assert.ok(cpuMetric)
+    cpuMetric.props.onClick()
+    rangeTree = harness.render(Component, { t })
+    rangeNodes = harness.expand(rangeTree)
+    rangeText = harness.collect(rangeNodes).text.join(' ')
+    assert.match(rangeText, /Trend avg 70% · peak 90%/)
+    assert.doesNotMatch(rangeText, /Top 3 CPU/)
+
+    rangeEvents = [makeAlertEvent('disk', {
+      id: 'resolved-disk-event',
+      lastValue: 92,
+      peak: 94,
+      endedAt: Date.now(),
+      lastSeenAt: Date.now(),
+    })]
+    const eventsButton = collectNodes(rangeNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'toggle-events'
+    ))[0]
+    assert.ok(eventsButton)
+    assert.equal(eventsButton.props['aria-expanded'], false)
+    eventsButton.props.onClick()
+    await sleep(20)
+    rangeTree = harness.render(Component, { t })
+    rangeNodes = harness.expand(rangeTree)
+    rangeText = harness.collect(rangeNodes).text.join(' ')
+    assert.match(rangeText, /Recent events/)
+    assert.match(rangeText, /Disk C: is filling up: 92% used \(threshold 90%\)/)
+    const expandedEventsButton = collectNodes(rangeNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'toggle-events'
+    ))[0]
+    assert.equal(expandedEventsButton.props['aria-expanded'], true)
+
     harness.reset()
     const settingsProps = {
       t,
@@ -769,19 +1191,48 @@ test('client factory registers the Session panel section and matching zh/en dict
     let settingsTree = harness.render(settingsRegistration.component, settingsProps)
     let settingsNodes = harness.expand(settingsTree)
     let settingsText = harness.collect(settingsNodes).text.join(' ')
+    assert.match(settingsText, /System monitor settings/)
     assert.match(settingsText, /Electricity price/)
     assert.match(settingsText, /Current: ¥0\.62 \/ kWh/)
-    let settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
-    assert.ok(settingsInput)
-    assert.equal(settingsInput.props.type, 'number')
-    assert.equal(settingsInput.props.value, '0.62')
-    settingsInput.props.onChange({ target: { value: '0.75' } })
+    let priceInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'electricityPriceYuanPerKwh'
+    ))[0]
+    assert.ok(priceInput)
+    assert.equal(priceInput.props.type, 'number')
+    assert.equal(priceInput.props.value, '0.62')
+    priceInput.props.onChange({ target: { value: '0.75' } })
+
+    let samplingSelect = collectNodes(settingsNodes, node => (
+      node.type === 'select' && node.props['data-field'] === 'samplingIntervalSeconds'
+    ))[0]
+    assert.ok(samplingSelect)
+    assert.equal(samplingSelect.props.value, '2')
+    samplingSelect.props.onChange({ target: { value: '5' } })
+    let thresholdInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'cpuThresholdPercent'
+    ))[0]
+    assert.ok(thresholdInput)
+    thresholdInput.props.onChange({ target: { value: '90' } })
+    let showNetwork = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'showNetwork'
+    ))[0]
+    assert.ok(showNetwork)
+    assert.equal(showNetwork.props.checked, true)
+    showNetwork.props.onChange({ target: { checked: false } })
+
     settingsTree = harness.render(settingsRegistration.component, settingsProps)
     settingsNodes = harness.expand(settingsTree)
-    settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
-    assert.equal(settingsInput.props.value, '0.75')
+    priceInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'electricityPriceYuanPerKwh'
+    ))[0]
+    assert.equal(priceInput.props.value, '0.75')
+    samplingSelect = collectNodes(settingsNodes, node => (
+      node.type === 'select' && node.props['data-field'] === 'samplingIntervalSeconds'
+    ))[0]
+    assert.equal(samplingSelect.props.value, '5')
+
     let settingsSave = collectNodes(settingsNodes, node => (
-      node.type === 'button' && node.props['data-action'] === 'save-price'
+      node.type === 'button' && node.props['data-action'] === 'save-settings'
     ))[0]
     assert.ok(settingsSave)
     settingsSave.props.onClick()
@@ -789,26 +1240,47 @@ test('client factory registers the Session panel section and matching zh/en dict
     settingsTree = harness.render(settingsRegistration.component, settingsProps)
     settingsNodes = harness.expand(settingsTree)
     settingsText = harness.collect(settingsNodes).text.join(' ')
-    assert.equal(configuredPrice, 0.75)
+    assert.equal(settingsValues.electricityPriceYuanPerKwh, 0.75)
+    assert.equal(settingsValues.samplingIntervalSeconds, 5)
+    assert.equal(settingsValues.cpuThresholdPercent, 90)
+    assert.equal(settingsValues.showNetwork, false)
+    assert.equal(settingsMutations.length, 1)
     assert.match(settingsText, /Current: ¥0\.75 \/ kWh/)
     assert.match(settingsText, /Saved/)
-    settingsInput = collectNodes(settingsNodes, node => node.type === 'input')[0]
-    assert.equal(settingsInput.props.value, '0.75')
 
-    settingsInput.props.onChange({ target: { value: '101' } })
+    priceInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'electricityPriceYuanPerKwh'
+    ))[0]
+    priceInput.props.onChange({ target: { value: '101' } })
     harness.render(settingsRegistration.component, settingsProps)
     settingsTree = harness.render(settingsRegistration.component, settingsProps)
     settingsNodes = harness.expand(settingsTree)
     settingsSave = collectNodes(settingsNodes, node => (
-      node.type === 'button' && node.props['data-action'] === 'save-price'
+      node.type === 'button' && node.props['data-action'] === 'save-settings'
     ))[0]
     settingsSave.props.onClick()
     await sleep(2)
     settingsText = harness.collect(harness.expand(
       harness.render(settingsRegistration.component, settingsProps),
     )).text.join(' ')
-    assert.equal(configuredPrice, 0.75)
-    assert.match(settingsText, /Enter a number between 0 and 100/)
+    assert.equal(settingsMutations.length, 1)
+    assert.equal(settingsValues.electricityPriceYuanPerKwh, 0.75)
+    assert.match(settingsText, /Check the numbers/)
+
+    const restoreButton = collectNodes(settingsNodes, node => (
+      node.type === 'button' && node.props['data-action'] === 'restore-defaults'
+    ))[0]
+    assert.ok(restoreButton)
+    restoreButton.props.onClick()
+    await sleep(5)
+    settingsText = harness.collect(harness.expand(
+      harness.render(settingsRegistration.component, settingsProps),
+    )).text.join(' ')
+    assert.equal(settingsValues.electricityPriceYuanPerKwh, 0.5)
+    assert.equal(settingsValues.samplingIntervalSeconds, 2)
+    assert.equal(settingsValues.cpuThresholdPercent, 85)
+    assert.equal(settingsValues.showNetwork, true)
+    assert.match(settingsText, /Defaults restored/)
   } finally {
     harness.cleanup()
     if (previousFetch === undefined) delete globalThis.fetch
@@ -820,15 +1292,29 @@ test('client factory registers the Session panel section and matching zh/en dict
 test('host snapshot and reset routes are owner-only and reset starts a new energy baseline', { timeout: 30_000 }, async t => {
   const host = setupHost()
   t.after(() => host.dispose())
-  apply(host.ctx, Config({ electricityPriceYuanPerKwh: 0.62 }))
-  assert.equal(host.routes.length, 2)
+  await apply(host.ctx, Config({
+    electricityPriceYuanPerKwh: 0.62,
+    samplingIntervalSeconds: 5,
+    cpuThresholdPercent: 90,
+    memoryPressureThresholdPercent: 80,
+    diskThresholdPercent: 85,
+    gpuThresholdPercent: 88,
+    showNetwork: false,
+    showProcesses: false,
+  }))
+  assert.equal(host.routes.length, 3)
   const route = host.routes.find(item => item.path === '/system-monitor/snapshot')
+  const historyRoute = host.routes.find(item => item.path === '/system-monitor/history')
   const resetRoute = host.routes.find(item => item.path === '/system-monitor/reset')
   assert.ok(route)
+  assert.ok(historyRoute)
   assert.ok(resetRoute)
   assert.equal(route.kind, 'exact')
   assert.equal(route.path, '/system-monitor/snapshot')
   assert.equal(route.auth, 'required')
+  assert.equal(historyRoute.kind, 'exact')
+  assert.equal(historyRoute.path, '/system-monitor/history')
+  assert.equal(historyRoute.auth, 'required')
   assert.equal(resetRoute.kind, 'exact')
   assert.equal(resetRoute.path, '/system-monitor/reset')
   assert.equal(resetRoute.auth, 'required')
@@ -892,7 +1378,75 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.ok('gpuSupportedDevices' in payload.energy)
   assert.ok('gpuTotalDevices' in payload.energy)
   assert.equal(payload.energy.priceYuanPerKwh, 0.62)
+  assert.equal(typeof payload.energy.monitorStartedAt, 'number')
+  assert.equal(typeof payload.energy.observedMs, 'number')
+  assert.ok(payload.energy.observedMs >= 0)
+  assert.equal(typeof payload.energy.cpuBootAt, 'number')
+  assert.ok(payload.energy.cpuBootAt <= payload.energy.monitorStartedAt)
   assert.ok('resetAt' in payload.energy)
+  assert.ok(payload.alerts && typeof payload.alerts === 'object')
+  assert.equal(typeof payload.alerts.activeCount, 'number')
+  assert.ok(Array.isArray(payload.alerts.active))
+  assert.ok(['normal', 'warning', 'critical'].includes(payload.alerts.level))
+  assert.equal(payload.preferences.samplingIntervalSeconds, 5)
+  assert.equal(payload.preferences.thresholds.cpu, 90)
+  assert.equal(payload.preferences.thresholds.memory, 80)
+  assert.equal(payload.preferences.thresholds.disk, 85)
+  assert.equal(payload.preferences.thresholds.gpu, 88)
+  assert.equal(payload.preferences.thresholds.gpuTemp, 85)
+  assert.equal(payload.preferences.thresholds.gpuPower, 95)
+  assert.deepEqual(payload.preferences.visible, {
+    cpu: true,
+    memory: true,
+    disks: true,
+    gpu: true,
+    network: false,
+    processes: false,
+    energy: true,
+  })
+
+  const historyDenied = makeResponse()
+  await historyRoute.handler({ method: 'GET' }, historyDenied, { principal: { kind: 'guest' } })
+  assert.equal(historyDenied.statusCode, 403)
+  assert.equal(JSON.parse(historyDenied.body).code, 'forbidden')
+
+  const historyWrongMethod = makeResponse()
+  await historyRoute.handler(
+    { method: 'POST' },
+    historyWrongMethod,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(historyWrongMethod.statusCode, 405)
+  assert.equal(historyWrongMethod.headers.allow, 'GET')
+
+  const historyBadWindow = makeResponse()
+  await historyRoute.handler(
+    { method: 'GET', url: '/system-monitor/history?window=2h' },
+    historyBadWindow,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(historyBadWindow.statusCode, 400)
+  assert.equal(JSON.parse(historyBadWindow.body).code, 'invalid-window')
+
+  const historyAllowed = makeResponse()
+  await historyRoute.handler(
+    { method: 'GET', url: '/system-monitor/history?window=5m' },
+    historyAllowed,
+    { principal: { kind: 'owner' } },
+  )
+  assert.equal(historyAllowed.statusCode, 200)
+  assert.equal(historyAllowed.headers['cache-control'], 'no-store')
+  assert.equal(historyAllowed.headers['content-type'], 'application/json; charset=utf-8')
+  const historyPayload = JSON.parse(historyAllowed.body)
+  assert.equal(historyPayload.window, '5m')
+  assert.equal(typeof historyPayload.now, 'number')
+  assert.ok(Array.isArray(historyPayload.samples))
+  assert.ok(historyPayload.samples.length > 0)
+  assert.equal(typeof historyPayload.samples[0].t, 'number')
+  assert.equal(typeof historyPayload.samples[0].memoryPressure, 'number')
+  assert.equal(typeof historyPayload.samples[0].disks['C:'], 'number')
+  assert.ok(historyPayload.samples.every(sample => typeof sample.t === 'number'))
+  assert.ok(Array.isArray(historyPayload.events))
 
   const resetDenied = makeResponse()
   await resetRoute.handler(
@@ -934,6 +1488,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
 
   host.dispose()
   assert.equal(route.disposed, true)
+  assert.equal(historyRoute.disposed, true)
   assert.equal(resetRoute.disposed, true)
 })
 

@@ -7,23 +7,56 @@ window.__ModuleLoader__.load({
     const NS = 'system-monitor'
     const SNAPSHOT_ROUTE = 'system-monitor/snapshot'
     const RESET_ROUTE = 'system-monitor/reset'
+    const HISTORY_ROUTE = 'system-monitor/history'
     const SETTINGS_NAMESPACE = 'system-monitor'
     const SETTINGS_FIELD = 'electricityPriceYuanPerKwh'
     const DEFAULT_ELECTRICITY_PRICE = 0.5
     const MAX_ELECTRICITY_PRICE = 100
     const POLL_MS = 2000
+    const HISTORY_REFRESH_MS = 5000
     const FETCH_TIMEOUT_MS = 8000
     const TREND_WINDOW_MS = 60_000
+    const TREND_RANGES = [
+      { id: '60s', ms: 60_000, labelKey: 'range60s' },
+      { id: '5m', ms: 5 * 60_000, labelKey: 'range5m' },
+      { id: '15m', ms: 15 * 60_000, labelKey: 'range15m' },
+      { id: '1h', ms: 60 * 60_000, labelKey: 'range1h' },
+    ]
+    const DEFAULT_TREND_RANGE = '60s'
+    const EVENT_HISTORY_LIMIT = 20
     const STREAK_WINDOW_MS = 10 * 60_000
     const HISTORY_GAP_MS = 6000
     const HISTORY_LIMIT = 360
     const SUSTAINED_MS = 30_000
     const HIGH_CPU = 85
-    const HIGH_MEMORY = 90
+    const HIGH_MEMORY = 85
     const HIGH_GPU = 90
     const HIGH_DISK = 90
     const GPU_TEMP_WARN = 85
     const GPU_POWER_WARN = 95
+    const SETTINGS_DEFAULTS = Object.freeze({
+      electricityPriceYuanPerKwh: DEFAULT_ELECTRICITY_PRICE,
+      samplingIntervalSeconds: 2,
+      alertCpuEnabled: true,
+      cpuThresholdPercent: HIGH_CPU,
+      cpuDurationSeconds: 300,
+      alertMemoryEnabled: true,
+      memoryPressureThresholdPercent: HIGH_MEMORY,
+      memoryDurationSeconds: 300,
+      alertDiskEnabled: true,
+      diskThresholdPercent: HIGH_DISK,
+      alertGpuEnabled: true,
+      gpuThresholdPercent: HIGH_GPU,
+      gpuDurationSeconds: 300,
+      showCpu: true,
+      showMemory: true,
+      showDisks: true,
+      showGpu: true,
+      showNetwork: true,
+      showProcesses: true,
+      showEnergy: true,
+    })
+    const SAMPLING_INTERVALS = [2, 5, 10, 30]
 
     const zh = {
       title: '系统监控',
@@ -62,12 +95,36 @@ window.__ModuleLoader__.load({
       statusGpuHigh: 'GPU 连续高负载 {duration}',
       statusDiskLow: '磁盘 {id} 剩余空间不足（已用 {percent}）',
       statusPartial: '部分指标不可用',
+      statusActiveWarning: '注意 {count} 项',
+      statusActiveCritical: '风险 {count} 项',
+      statusActiveMixed: '风险 {critical} 项 · 注意 {warning} 项',
+      severityWarning: '注意',
+      severityCritical: '风险',
+      alertCpu: 'CPU 持续高占用：{value}（阈值 {threshold}）',
+      alertMemory: '内存压力偏高：{value}（阈值 {threshold}）',
+      alertDisk: '磁盘 {scope} 已用 {value}（阈值 {threshold}）',
+      alertGpu: 'GPU 持续高占用：{value}（阈值 {threshold}）',
+      alertGpuTemp: 'GPU 温度偏高：{value}（阈值 {threshold}）',
+      alertGpuPower: 'GPU 功耗接近上限：{value}（阈值 {threshold}）',
+      eventMetaActive: '峰值 {peak} · 已持续 {duration}',
+      eventMetaEnded: '峰值 {peak} · 结束于 {time}',
+      trendRangeLabel: '趋势范围',
+      range60s: '60 秒',
+      range5m: '5 分钟',
+      range15m: '15 分钟',
+      range1h: '1 小时',
+      historyLoading: '正在读取历史…',
+      historyFailed: '历史暂不可用',
+      eventsToggle: '事件记录',
+      eventsHistoryTitle: '近期事件',
+      eventsEmpty: '暂无事件',
       trendStats: '趋势平均 {avg} · 峰值 {peak}',
       trendCollecting: '正在收集趋势…',
       networkTrendAvg: '趋势平均 ↓ {down} ↑ {up}',
       networkTrendPeak: '趋势峰值 ↓ {down} ↑ {up}',
       durationSeconds: '{seconds} 秒',
       durationMinutes: '{minutes} 分 {seconds} 秒',
+      durationHours: '{hours} 小时 {minutes} 分 {seconds} 秒',
       perCore: '每核占用',
       coreLabel: '核心 {index} · {percent}',
       memoryAvailable: '可用 {available}',
@@ -107,6 +164,10 @@ window.__ModuleLoader__.load({
       energySinceReset: '自上次重置 {value}',
       energyPower: '当前 CPU 封装功率 {value}',
       energyResetAt: '重置时间：{time}',
+      energyMonitoringSince: '本次监测开始于 {time}，已持续 {duration}',
+      energyBootAt: '系统开机约 {time}；CPU 能量自开机累计',
+      energyGpuBaseline: 'GPU 能量自驱动加载（通常接近本次开机；精确时间由 NVIDIA 驱动决定）',
+      energyResetElapsed: '重置后已持续 {duration}',
       energyUnavailable: '未检测到 CPU / GPU 累计能量计数器',
       energyCpuUnavailable: 'CPU 封装能量计数器不可用',
       energyGpuUnavailable: 'GPU 累计能量不可用（需要 NVIDIA Volta 或更新）',
@@ -114,26 +175,44 @@ window.__ModuleLoader__.load({
       energyPriceLine: '电价 {value} / kWh',
       energyCostSinceBoot: '自开机估算电费 {value}',
       energyCostSinceReset: '自上次重置估算电费 {value}',
-      powerTrendsTitle: '60 秒功耗 / 耗电趋势',
+      powerTrendsTitle: '功耗 / 耗电趋势',
       powerTrendEnergy: '累计耗电',
       powerTrendTotal: '总功耗（CPU+GPU）',
       powerTrendCpu: 'CPU 实时功耗',
       powerTrendGpu: 'GPU 实时功耗',
       settingsNav: '系统监控',
-      settingsTitle: '电价设置',
-      settingsDescription: '用于把 CPU+GPU 累计耗电换算成估算电费；只计 CPU 封装与 GPU，不代表整机墙插费用。',
+      settingsTitle: '系统监控设置',
+      settingsDescription: '采样、提醒阈值、显示指标与电价；设置保存在本机。',
       settingsPriceLabel: '电价（元 / kWh）',
       settingsPriceUnit: '元 / kWh',
-      settingsDefaultHint: '默认 0.50 元/kWh；保存后约 2 秒内反映到监控面板。',
+      settingsDefaultHint: '电价只用于把 CPU+GPU 累计耗电换算成费用；不代表整机墙插费用。默认 0.50 元/kWh。',
       settingsCurrent: '当前生效：{value}',
       settingsLoading: '正在读取设置…',
       settingsUnavailable: '当前部署未提供可编辑的插件设置。',
       settingsReadOnly: '当前配置文件为只读，无法保存。',
-      settingsInvalid: '请输入 0 到 100 之间的数字。',
-      settingsSave: '保存电价',
+      settingsInvalid: '请检查数值：阈值 1–100，持续 30–900 秒，采样 1–60 秒，电价 0–100 元/kWh。',
+      settingsSave: '保存设置',
       settingsSaving: '保存中…',
       settingsSaved: '已保存',
       settingsSaveFailed: '保存失败，请重试',
+      settingsSamplingLabel: '采样间隔',
+      settingsSamplingUnit: '秒',
+      settingsSamplingHint: '默认 2 秒。修改后，历史和提醒按新的采样间隔继续积累。',
+      settingsAlertsTitle: '提醒阈值',
+      settingsAlertsHint: 'CPU、内存、GPU 看时间窗平均值，达到阈值并持续到设定时长后提醒；超过阈值 5 个百分点为风险。磁盘空间立即判断；GPU 温度 ≥85°C、功耗达到上限的 95% 仍为固定保护提醒。',
+      settingsAlertCpu: 'CPU 持续高占用',
+      settingsAlertMemory: '内存压力',
+      settingsAlertDisk: '磁盘空间不足',
+      settingsAlertGpu: 'GPU 持续高占用',
+      settingsAlertEnabled: '启用',
+      settingsThresholdLabel: '阈值（%）',
+      settingsDurationLabel: '持续（秒）',
+      settingsDisplayTitle: '显示指标',
+      settingsDisplayHint: '只影响监控面板与 HUD 的显示，不会停止采样、历史或提醒。',
+      settingsShowProcesses: 'Top 进程',
+      settingsShowEnergy: '能耗 / 电费',
+      settingsRestoreDefaults: '恢复默认值',
+      settingsDefaultsRestored: '已恢复默认值',
       reset: '重置统计',
       resetting: '重置中…',
       resetDone: '已重置',
@@ -178,12 +257,36 @@ window.__ModuleLoader__.load({
       statusGpuHigh: 'GPU busy for {duration}',
       statusDiskLow: 'Disk {id} is low on free space ({percent} used)',
       statusPartial: 'Some metrics unavailable',
+      statusActiveWarning: 'Warning: {count}',
+      statusActiveCritical: 'Critical: {count}',
+      statusActiveMixed: 'Critical: {critical} · Warning: {warning}',
+      severityWarning: 'Warning',
+      severityCritical: 'Critical',
+      alertCpu: 'CPU sustained high usage: {value} (threshold {threshold})',
+      alertMemory: 'High memory pressure: {value} (threshold {threshold})',
+      alertDisk: 'Disk {scope} is filling up: {value} used (threshold {threshold})',
+      alertGpu: 'GPU sustained high usage: {value} (threshold {threshold})',
+      alertGpuTemp: 'GPU temperature is high: {value} (threshold {threshold})',
+      alertGpuPower: 'GPU power is near its limit: {value} (threshold {threshold})',
+      eventMetaActive: 'Peak {peak} · active for {duration}',
+      eventMetaEnded: 'Peak {peak} · ended at {time}',
+      trendRangeLabel: 'Trend range',
+      range60s: '60s',
+      range5m: '5m',
+      range15m: '15m',
+      range1h: '1h',
+      historyLoading: 'Loading history…',
+      historyFailed: 'History unavailable',
+      eventsToggle: 'Events',
+      eventsHistoryTitle: 'Recent events',
+      eventsEmpty: 'No events yet',
       trendStats: 'Trend avg {avg} · peak {peak}',
       trendCollecting: 'Collecting trend…',
       networkTrendAvg: 'Trend avg ↓ {down} ↑ {up}',
       networkTrendPeak: 'Trend peak ↓ {down} ↑ {up}',
       durationSeconds: '{seconds}s',
       durationMinutes: '{minutes}m {seconds}s',
+      durationHours: '{hours}h {minutes}m {seconds}s',
       perCore: 'Per-core usage',
       coreLabel: 'Core {index}: {percent}',
       memoryAvailable: 'Available {available}',
@@ -223,6 +326,10 @@ window.__ModuleLoader__.load({
       energySinceReset: 'Since last reset {value}',
       energyPower: 'Current CPU package power {value}',
       energyResetAt: 'Reset at {time}',
+      energyMonitoringSince: 'Monitoring started {time} · {duration} elapsed',
+      energyBootAt: 'System booted around {time}; CPU energy counts from boot',
+      energyGpuBaseline: 'GPU energy counts from driver load (usually close to this boot; the exact time is controlled by the NVIDIA driver)',
+      energyResetElapsed: 'Elapsed since reset {duration}',
       energyUnavailable: 'No CPU or GPU cumulative energy counter detected',
       energyCpuUnavailable: 'CPU package energy counter unavailable',
       energyGpuUnavailable: 'GPU cumulative energy unavailable (requires NVIDIA Volta or newer)',
@@ -230,26 +337,44 @@ window.__ModuleLoader__.load({
       energyPriceLine: 'Electricity price {value} / kWh',
       energyCostSinceBoot: 'Estimated cost since boot {value}',
       energyCostSinceReset: 'Estimated cost since reset {value}',
-      powerTrendsTitle: '60s power / energy trends',
+      powerTrendsTitle: 'Power / energy trends',
       powerTrendEnergy: 'Cumulative energy',
       powerTrendTotal: 'Total power (CPU+GPU)',
       powerTrendCpu: 'CPU power',
       powerTrendGpu: 'GPU power',
       settingsNav: 'System monitor',
-      settingsTitle: 'Electricity price',
-      settingsDescription: 'Used to turn combined CPU+GPU energy into an estimated cost. It covers only the CPU package and GPU, not whole-machine wall power.',
+      settingsTitle: 'System monitor settings',
+      settingsDescription: 'Sampling, alert thresholds, visible metrics, and electricity price; settings are saved locally.',
       settingsPriceLabel: 'Electricity price (CNY / kWh)',
       settingsPriceUnit: 'CNY / kWh',
-      settingsDefaultHint: 'Default 0.50 CNY/kWh; the monitor reflects a save within about 2 seconds.',
+      settingsDefaultHint: 'The price only turns combined CPU+GPU energy into an estimated cost, not whole-machine wall power. Default 0.50 CNY/kWh.',
       settingsCurrent: 'Current: {value}',
       settingsLoading: 'Loading settings…',
-      settingsUnavailable: 'This deployment does not provide an editable plugin setting for the electricity price.',
+      settingsUnavailable: 'This deployment does not provide editable plugin settings.',
       settingsReadOnly: 'This configuration document is read-only.',
-      settingsInvalid: 'Enter a number between 0 and 100.',
-      settingsSave: 'Save electricity price',
+      settingsInvalid: 'Check the numbers: threshold 1–100, duration 30–900s, sampling 1–60s, price 0–100 CNY/kWh.',
+      settingsSave: 'Save settings',
       settingsSaving: 'Saving…',
       settingsSaved: 'Saved',
       settingsSaveFailed: 'Could not save; try again',
+      settingsSamplingLabel: 'Sampling interval',
+      settingsSamplingUnit: 'seconds',
+      settingsSamplingHint: 'Default 2 seconds. History and alerts continue at the new interval after saving.',
+      settingsAlertsTitle: 'Alert thresholds',
+      settingsAlertsHint: 'CPU, memory and GPU use a window average and alert once the value stays above the threshold for the duration; 5 points above it is critical. Disk space is checked immediately; GPU temperature ≥85°C and GPU power at 95% of its limit remain fixed safety alerts.',
+      settingsAlertCpu: 'Sustained CPU usage',
+      settingsAlertMemory: 'Memory pressure',
+      settingsAlertDisk: 'Low disk space',
+      settingsAlertGpu: 'Sustained GPU usage',
+      settingsAlertEnabled: 'Enable',
+      settingsThresholdLabel: 'Threshold (%)',
+      settingsDurationLabel: 'Duration (s)',
+      settingsDisplayTitle: 'Visible metrics',
+      settingsDisplayHint: 'Only affects what the monitor panel and HUD display; sampling, history, and alerts continue.',
+      settingsShowProcesses: 'Top processes',
+      settingsShowEnergy: 'Energy / cost',
+      settingsRestoreDefaults: 'Restore defaults',
+      settingsDefaultsRestored: 'Defaults restored',
       reset: 'Reset stats',
       resetting: 'Resetting…',
       resetDone: 'Stats reset',
@@ -279,18 +404,138 @@ window.__ModuleLoader__.load({
   line-height: 18px;
 }
 .dsh-sysmon__summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
   padding: 0 6px 4px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
 }
+.dsh-sysmon__summaryMain {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .dsh-sysmon__summaryText {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.dsh-sysmon__rangeSelect {
+  justify-self: center;
+  min-height: 22px;
+  max-width: 96px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-sysmon__rangeSelect:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-sysmon__eventsButton {
+  justify-self: end;
+  min-height: 22px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-sysmon__eventsButton:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-sysmon__rangeSelect:focus-visible,
+.dsh-sysmon__eventsButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmon__alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 6px 4px;
+}
+.dsh-sysmon__alert {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-left: 3px solid var(--dsw-alias-state-warn-primary);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-sysmon__alert--critical {
+  border-left-color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__alertHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.dsh-sysmon__alertLevel {
+  flex: none;
+  color: var(--dsw-alias-state-warn-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.dsh-sysmon__alertLevel--critical {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__alertText {
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+.dsh-sysmon__alertMeta {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.dsh-sysmon__events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  margin: 0 6px 4px;
+  padding: 6px 7px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-sysmon__eventsTitle {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+}
+.dsh-sysmon__eventsEmpty {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
 }
 .dsh-sysmon__dot {
   flex: none;
@@ -320,9 +565,11 @@ window.__ModuleLoader__.load({
   min-width: 0;
 }
 .dsh-sysmon__row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
+  row-gap: 2px;
   box-sizing: border-box;
   width: 100%;
   min-height: 27px;
@@ -356,30 +603,34 @@ window.__ModuleLoader__.load({
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: -2px;
 }
-.dsh-sysmon__row[data-metric='network'] {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
-.dsh-sysmon__row[data-metric='network'] .dsh-sysmon__spark {
-  margin-left: auto;
-}
-.dsh-sysmon__row[data-metric='energy'] {
-  flex-wrap: wrap;
-  row-gap: 2px;
-}
 .dsh-sysmon__label {
-  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
   color: var(--dsw-alias-label-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  white-space: normal;
 }
 .dsh-sysmon__value {
-  flex: none;
-  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  gap: 0 4px;
+  min-width: 0;
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+}
+.dsh-sysmon__valuePart {
+  display: inline-block;
   white-space: nowrap;
 }
 .dsh-sysmon__value--warn {
@@ -389,8 +640,10 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-error-primary);
 }
 .dsh-sysmon__spark {
-  flex: none;
   display: block;
+  flex: none;
+  align-self: center;
+  justify-self: center;
   width: 48px;
   height: 18px;
   overflow: visible;
@@ -404,6 +657,13 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon__spark--empty {
   opacity: .35;
+}
+.dsh-sysmon__trail {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
 }
 .dsh-sysmon__sparkline {
   fill: none;
@@ -657,6 +917,66 @@ window.__ModuleLoader__.load({
 .dsh-sysmonSettings__input:disabled {
   opacity: .6;
 }
+.dsh-sysmonSettings__input--number {
+  width: 88px;
+}
+.dsh-sysmonSettings__select {
+  width: 116px;
+  cursor: pointer;
+}
+.dsh-sysmonSettings__section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-sysmonSettings__sectionTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.dsh-sysmonSettings__rule {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.dsh-sysmonSettings__ruleName {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+.dsh-sysmonSettings__ruleFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dsh-sysmonSettings__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.dsh-sysmonSettings__check input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+.dsh-sysmonSettings__check input[type='checkbox']:disabled {
+  opacity: .6;
+}
+.dsh-sysmonSettings__checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
 .dsh-sysmonSettings__unit {
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
@@ -681,6 +1001,9 @@ window.__ModuleLoader__.load({
 .dsh-sysmonSettings__button:disabled {
   cursor: default;
   opacity: .55;
+}
+.dsh-sysmonSettings__button--secondary {
+  background: transparent;
 }
 .dsh-sysmonSettings__status {
   min-height: 18px;
@@ -816,10 +1139,64 @@ window.__ModuleLoader__.load({
 
     function formatDuration(ms, t) {
       const totalSeconds = Math.max(0, Math.floor(ms / 1000))
-      const minutes = Math.floor(totalSeconds / 60)
+      const hours = Math.floor(totalSeconds / 3600)
+      const minutes = Math.floor((totalSeconds % 3600) / 60)
       const seconds = totalSeconds % 60
+      if (hours > 0) return t('durationHours', { hours, minutes, seconds })
       if (minutes > 0) return t('durationMinutes', { minutes, seconds })
       return t('durationSeconds', { seconds })
+    }
+
+    function memoryPressurePercent(memory) {
+      let pressure = null
+      const total = finiteNumberOrNull(memory?.totalBytes)
+      const available = finiteNumberOrNull(memory?.availableBytes)
+      if (total !== null && total > 0 && available !== null) {
+        pressure = (1 - Math.max(0, Math.min(total, available)) / total) * 100
+      }
+      const committed = finiteNumberOrNull(memory?.committedBytes)
+      const limit = finiteNumberOrNull(memory?.commitLimitBytes)
+      if (committed !== null && limit !== null && limit > 0) {
+        const commitPressure = (committed / limit) * 100
+        pressure = pressure === null ? commitPressure : Math.max(pressure, commitPressure)
+      }
+      return pressure === null ? null : trimFixed(pressure, 1) * 1
+    }
+
+    function alertEventValue(event, key, formatter) {
+      return formatter ? formatter(event[key]) : String(event[key])
+    }
+
+    function alertEventFormatter(event) {
+      if (event.ruleId === 'gpuTemp') {
+        return value => `${trimFixed(value, 1)}°C`
+      }
+      return formatPercent
+    }
+
+    function alertEventText(event, t) {
+      const formatter = alertEventFormatter(event)
+      const value = alertEventValue(event, 'lastValue', formatter)
+      const threshold = alertEventValue(event, 'threshold', formatter)
+      if (event.ruleId === 'cpu') return t('alertCpu', { value, threshold })
+      if (event.ruleId === 'memory') return t('alertMemory', { value, threshold })
+      if (event.ruleId === 'disk') return t('alertDisk', { scope: event.scope || '—', value, threshold })
+      if (event.ruleId === 'gpu') return t('alertGpu', { value, threshold })
+      if (event.ruleId === 'gpuTemp') return t('alertGpuTemp', { value, threshold })
+      if (event.ruleId === 'gpuPower') return t('alertGpuPower', { value, threshold })
+      return event.ruleId
+    }
+
+    function alertEventMeta(event, t) {
+      const formatter = alertEventFormatter(event)
+      const peak = alertEventValue(event, 'peak', formatter)
+      if (event.endedAt !== null) {
+        return t('eventMetaEnded', { peak, time: formatResetTime(event.endedAt) })
+      }
+      return t('eventMetaActive', {
+        peak,
+        duration: formatDuration(Math.max(0, event.lastSeenAt - event.startedAt), t),
+      })
     }
 
     function sampleFromSnapshot(payload, t) {
@@ -917,7 +1294,7 @@ window.__ModuleLoader__.load({
       return Math.max(0, history[history.length - 1].t - start)
     }
 
-    function Sparkline({ points, tone = '' }) {
+    function Sparkline({ points, tone = '', windowMs = TREND_WINDOW_MS }) {
       const className = 'dsh-sysmon__spark' + (tone ? ` dsh-sysmon__spark--${tone}` : '')
       if (!Array.isArray(points) || points.length < 2) {
         return h('span', {
@@ -941,10 +1318,11 @@ window.__ModuleLoader__.load({
         max += pad
       }
       const end = points[points.length - 1].t
-      const windowStart = end - TREND_WINDOW_MS
+      const window = windowMs > 0 ? windowMs : TREND_WINDOW_MS
+      const windowStart = end - window
       const range = max - min
       const coords = points.map(point => {
-        const progress = Math.max(0, Math.min(1, (point.t - windowStart) / TREND_WINDOW_MS))
+        const progress = Math.max(0, Math.min(1, (point.t - windowStart) / window))
         const x = padX + progress * (width - padX * 2)
         const y = height - padY - ((point.v - min) / range) * (height - padY * 2)
         return `${x.toFixed(2)},${y.toFixed(2)}`
@@ -1033,7 +1411,7 @@ window.__ModuleLoader__.load({
       })
     }
 
-    function PowerTrends({ title, rows }) {
+    function PowerTrends({ title, rows, windowMs = TREND_WINDOW_MS }) {
       if (!Array.isArray(rows) || rows.length === 0) return null
       return h('div', { className: 'dsh-sysmon__powerTrends' },
         h('div', { className: 'dsh-sysmon__powerTitle' }, title),
@@ -1041,8 +1419,22 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dsh-sysmon__powerHead' },
             h('span', { className: 'dsh-sysmon__powerName' }, row.label),
             h('span', { className: 'dsh-sysmon__powerValue' }, row.value),
-            h(Sparkline, { points: row.points })),
+            h(Sparkline, { points: row.points, windowMs })),
           row.stats ? h('div', { className: 'dsh-sysmon__powerStats' }, row.stats) : null)))
+    }
+
+    function AlertCard({ event, t }) {
+      const severity = event.severity === 'critical' ? 'critical' : 'warning'
+      return h('div', {
+        className: `dsh-sysmon__alert dsh-sysmon__alert--${severity}`,
+        'data-rule': event.ruleId,
+        'data-severity': severity,
+      },
+      h('div', { className: 'dsh-sysmon__alertHead' },
+        h('span', { className: `dsh-sysmon__alertLevel dsh-sysmon__alertLevel--${severity}` },
+          t(severity === 'critical' ? 'severityCritical' : 'severityWarning')),
+        h('span', { className: 'dsh-sysmon__alertText' }, alertEventText(event, t))),
+      h('div', { className: 'dsh-sysmon__alertMeta' }, alertEventMeta(event, t)))
     }
 
     function Metric({
@@ -1057,6 +1449,7 @@ window.__ModuleLoader__.load({
       after,
       open,
       onToggle,
+      windowMs = TREND_WINDOW_MS,
     }) {
       const numeric = isFiniteNumber(percent)
       const width = numeric ? Math.max(0, Math.min(100, percent)) : null
@@ -1101,21 +1494,24 @@ window.__ModuleLoader__.load({
         },
         h('span', { className: 'dsh-sysmon__label' }, label),
         h('span', { className: valueClass }, value),
-        points === null || points === undefined ? null : h(Sparkline, { points, tone }),
-        h('svg', {
-          className: 'dsh-sysmon__chevron',
-          viewBox: '0 0 12 12',
-          width: 12,
-          height: 12,
-          'aria-hidden': 'true',
-        }, h('path', {
-          d: expanded ? 'M3 7.5 6 4.5 9 7.5' : 'M3 4.5 6 7.5 9 4.5',
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.4,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-        }))),
+        h('span', { className: 'dsh-sysmon__trail' },
+          points === null || points === undefined
+            ? h('span', { className: 'dsh-sysmon__spark dsh-sysmon__spark--empty', 'aria-hidden': 'true' })
+            : h(Sparkline, { points, tone, windowMs }),
+          h('svg', {
+            className: 'dsh-sysmon__chevron',
+            viewBox: '0 0 12 12',
+            width: 12,
+            height: 12,
+            'aria-hidden': 'true',
+          }, h('path', {
+            d: expanded ? 'M3 7.5 6 4.5 9 7.5' : 'M3 4.5 6 7.5 9 4.5',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.4,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+          })))),
         expanded
           ? h('div', { className: 'dsh-sysmon__body' }, bodyChildren)
           : null)
@@ -1132,6 +1528,14 @@ window.__ModuleLoader__.load({
         resetDone: false,
         resetError: false,
         statsResetAt: 0,
+        trendRange: DEFAULT_TREND_RANGE,
+        hostSamples: [],
+        historyWindow: null,
+        events: [],
+        eventsOpen: false,
+        historyLoading: false,
+        historyError: false,
+        historyFetchedAt: 0,
       }
       const listeners = new Set()
       let started = false
@@ -1140,6 +1544,8 @@ window.__ModuleLoader__.load({
       let controller = null
       let resetting = false
       let resetController = null
+      let historyController = null
+      let historyRequestId = 0
 
       function update(updater) {
         const next = typeof updater === 'function' ? updater(state) : updater
@@ -1153,6 +1559,71 @@ window.__ModuleLoader__.load({
           ...previous,
           expanded: { ...previous.expanded, [key]: !previous.expanded[key] },
         }))
+      }
+
+      function setTrendRange(range) {
+        if (!TREND_RANGES.some(item => item.id === range) || range === state.trendRange) return
+        update(previous => ({
+          ...previous,
+          trendRange: range,
+          hostSamples: [],
+          historyWindow: null,
+          historyLoading: true,
+          historyError: false,
+        }))
+        void fetchHistory(range)
+      }
+
+      function toggleEvents() {
+        const open = !state.eventsOpen
+        update(previous => ({ ...previous, eventsOpen: open }))
+        if (open) void fetchHistory(state.trendRange)
+      }
+
+      async function fetchHistory(range = state.trendRange) {
+        if (stopped) return
+        historyController?.abort()
+        const controller = new AbortController()
+        historyController = controller
+        const requestId = ++historyRequestId
+        const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+        update(previous => ({ ...previous, historyLoading: true, historyError: false }))
+        try {
+          const response = await fetch(`${HISTORY_ROUTE}?window=${encodeURIComponent(range)}`, {
+            headers: { accept: 'application/json' },
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const payload = await response.json()
+          if (!payload || !Array.isArray(payload.samples) || !Array.isArray(payload.events)) {
+            throw new Error('Invalid history')
+          }
+          if (stopped || requestId !== historyRequestId) return
+          update(previous => ({
+            ...previous,
+            hostSamples: payload.samples,
+            events: payload.events,
+            historyWindow: range,
+            historyLoading: false,
+            historyError: false,
+            historyFetchedAt: Date.now(),
+          }))
+        } catch {
+          if (!stopped && requestId === historyRequestId) {
+            update(previous => ({ ...previous, historyLoading: false, historyError: true }))
+          }
+        } finally {
+          clearTimeout(abortTimer)
+          if (historyController === controller) historyController = null
+        }
+      }
+
+      function maybeRefreshHistory() {
+        if (stopped || listeners.size === 0 || state.historyLoading) return
+        if (state.historyFetchedAt === 0 || Date.now() - state.historyFetchedAt >= HISTORY_REFRESH_MS) {
+          void fetchHistory(state.trendRange)
+        }
       }
 
       async function resetStatistics() {
@@ -1177,9 +1648,15 @@ window.__ModuleLoader__.load({
           if (stopped) return true
           update(previous => {
             const hasEnergy = previous.data && previous.data.energy && previous.data.energy.supported === true
-            const data = hasEnergy
+            let data = hasEnergy
               ? { ...previous.data, energy: { ...previous.data.energy, sinceResetWh: 0, resetAt } }
               : previous.data
+            if (data?.alerts) {
+              data = {
+                ...data,
+                alerts: { ...data.alerts, active: [], activeCount: 0, level: 'normal' },
+              }
+            }
             return {
               ...previous,
               resetting: false,
@@ -1187,9 +1664,15 @@ window.__ModuleLoader__.load({
               resetError: false,
               statsResetAt: resetAt,
               history: [],
+              hostSamples: [],
+              historyWindow: null,
+              historyLoading: false,
+              historyError: false,
+              historyFetchedAt: 0,
               data,
             }
           })
+          if (!stopped) void fetchHistory(state.trendRange)
           return true
         } catch {
           resetting = false
@@ -1235,7 +1718,10 @@ window.__ModuleLoader__.load({
           if (!stopped) update(previous => ({ ...previous, error: true, loading: false }))
         } finally {
           clearTimeout(abortTimer)
-          if (!stopped) timer = setTimeout(poll, POLL_MS)
+          if (!stopped) {
+            maybeRefreshHistory()
+            timer = setTimeout(poll, POLL_MS)
+          }
         }
       }
 
@@ -1262,12 +1748,16 @@ window.__ModuleLoader__.load({
         controller?.abort()
         resetController?.abort()
         resetController = null
+        historyController?.abort()
+        historyController = null
       }
 
       return {
         getState: () => state,
         subscribe,
         toggleExpanded,
+        setTrendRange,
+        toggleEvents,
         resetStatistics,
         stop,
       }
@@ -1303,9 +1793,36 @@ window.__ModuleLoader__.load({
       const history = Array.isArray(state.history) ? state.history : []
       const trendEnd = history.length > 0 ? history[history.length - 1].t : 0
       const trendHistory = history.filter(sample => sample.t >= trendEnd - TREND_WINDOW_MS)
+      const trendRange = TREND_RANGES.find(item => item.id === state.trendRange) ?? TREND_RANGES[0]
+      const rangeMs = trendRange.ms
+      const hostSamples = Array.isArray(state.hostSamples) ? state.hostSamples : []
+      const hostHistoryReady = state.historyWindow === trendRange.id && hostSamples.length > 0
+      const chartHistory = hostHistoryReady
+        ? hostSamples
+        : trendRange.id === DEFAULT_TREND_RANGE ? trendHistory : []
+      const chartReady = hostHistoryReady || trendRange.id === DEFAULT_TREND_RANGE
       const stale = state.error || data.stale === true
+      const preferences = data.preferences ?? {}
+      const visiblePrefs = preferences.visible ?? {}
+      const showCpu = visiblePrefs.cpu !== false
+      const showMemory = visiblePrefs.memory !== false
+      const showDisks = visiblePrefs.disks !== false
+      const showGpu = visiblePrefs.gpu !== false
+      const showNetwork = visiblePrefs.network !== false
+      const showProcesses = visiblePrefs.processes !== false
+      const showEnergy = visiblePrefs.energy !== false
+      const thresholds = {
+        cpu: finiteNumberOrNull(preferences.thresholds?.cpu) ?? HIGH_CPU,
+        memory: finiteNumberOrNull(preferences.thresholds?.memory) ?? HIGH_MEMORY,
+        disk: finiteNumberOrNull(preferences.thresholds?.disk) ?? HIGH_DISK,
+        gpu: finiteNumberOrNull(preferences.thresholds?.gpu) ?? HIGH_GPU,
+        gpuTemp: finiteNumberOrNull(preferences.thresholds?.gpuTemp) ?? GPU_TEMP_WARN,
+        gpuPower: finiteNumberOrNull(preferences.thresholds?.gpuPower) ?? GPU_POWER_WARN,
+      }
+      const activeAlerts = Array.isArray(data.alerts?.active) ? data.alerts.active : []
       const cpu = data.cpu ?? {}
       const memory = data.memory ?? {}
+      const memoryPressure = memoryPressurePercent(memory)
       const disks = Array.isArray(data.disks) ? data.disks : []
       const gpuState = data.gpu ?? {}
       const gpus = Array.isArray(gpuState.gpus) ? gpuState.gpus : []
@@ -1343,6 +1860,9 @@ window.__ModuleLoader__.load({
         ? (energySinceResetWh / 1000) * electricityPrice
         : null
       const energyCost = energyCostSinceReset ?? energyCostSinceBoot
+      const energyMonitoringStartedAt = finiteNumberOrNull(energy.monitorStartedAt)
+      const energyObservedMs = finiteNumberOrNull(energy.observedMs)
+      const energyCpuBootAt = finiteNumberOrNull(energy.cpuBootAt)
       const gpuPowerW = sumGpuPowerW(gpus)
       const cpuPowerW = finiteNumberOrNull(energy.cpuPowerW)
       const totalPowerW = cpuPowerW !== null && gpuPowerW !== null ? cpuPowerW + gpuPowerW : null
@@ -1365,120 +1885,47 @@ window.__ModuleLoader__.load({
         && topCpuProcesses.length > 0
         && topMemoryProcesses.length > 0
       const hasEnergy = energySupported && energyCpuSupported && energyGpuSupported
-      const hasUnavailable = !isFiniteNumber(cpu.percent)
-        || !isFiniteNumber(memory.percent)
-        || disks.length === 0
-        || gpuLoading || !hasGpuUsage
-        || !supportedNetwork || networkError || !hasNetworkReading
-        || !hasPerCore || !hasMemoryDetails || !hasDiskDetails || !hasGpuDetails || !hasNetworkDetails
-        || !hasProcesses || !hasEnergy
+      const hasUnavailable = (showCpu && (!isFiniteNumber(cpu.percent) || !hasPerCore))
+        || (showMemory && (!isFiniteNumber(memory.percent) || !hasMemoryDetails))
+        || (showDisks && (disks.length === 0 || !hasDiskDetails))
+        || (showGpu && (gpuLoading || !hasGpuUsage || !hasGpuDetails))
+        || (showNetwork && (!supportedNetwork || networkError || !hasNetworkReading || !hasNetworkDetails))
+        || (showProcesses && !hasProcesses)
+        || (showEnergy && !hasEnergy)
 
-      const cpuPoints = seriesFor(trendHistory, sample => sample.cpu)
-      const memoryPoints = seriesFor(trendHistory, sample => sample.memory)
-      const networkTotalPoints = seriesFor(trendHistory, sample => sample.networkTotal)
-      const downPoints = seriesFor(trendHistory, sample => sample.down)
-      const upPoints = seriesFor(trendHistory, sample => sample.up)
-      const energyPoints = seriesFor(trendHistory, sample => sample.energyWh)
-      const totalPowerPoints = seriesFor(trendHistory, sample => sample.totalPowerW)
-      const cpuPowerPoints = seriesFor(trendHistory, sample => sample.cpuPowerW)
-      const gpuPowerPoints = seriesFor(trendHistory, sample => sample.gpuPowerW)
+      const cpuPoints = seriesFor(chartHistory, sample => sample.cpu)
+      const memoryPoints = seriesFor(chartHistory, sample => sample.memory)
+      const networkTotalPoints = seriesFor(chartHistory, sample => sample.networkTotal)
+      const downPoints = seriesFor(chartHistory, sample => sample.down)
+      const upPoints = seriesFor(chartHistory, sample => sample.up)
+      const energyPoints = seriesFor(chartHistory, sample => sample.energyWh)
+      const totalPowerPoints = seriesFor(chartHistory, sample => sample.totalPowerW)
+      const cpuPowerPoints = seriesFor(chartHistory, sample => sample.cpuPowerW)
+      const gpuPowerPoints = seriesFor(chartHistory, sample => sample.gpuPowerW)
+      const historySpan = chartHistory.length > 1 ? chartHistory[chartHistory.length - 1].t - chartHistory[0].t : 0
 
-      const cpuStreak = sustainedFor(history, sample => sample.cpu, HIGH_CPU)
-      const memoryStreak = sustainedFor(history, sample => sample.memory, HIGH_MEMORY)
-      const gpuStreak = sustainedFor(history, sample => sample.gpuMax, HIGH_GPU)
-      const lastSample = history.length > 0 ? history[history.length - 1] : null
-      const lastGpuMax = lastSample === null ? null : lastSample.gpuMax
-      const historySpan = history.length > 1 ? history[history.length - 1].t - history[0].t : 0
-
-      let worstDisk = null
-      for (const disk of disks) {
-        if (isFiniteNumber(disk.percent) && (worstDisk === null || disk.percent > worstDisk.percent)) {
-          worstDisk = disk
-        }
-      }
-      const diskAlert = worstDisk !== null && worstDisk.percent >= HIGH_DISK
-
-      let gpuTemperaturePeak = null
-      let gpuPowerPeak = null
-      gpus.forEach((gpu, index) => {
-        const label = gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu')
-        if (isFiniteNumber(gpu.temperatureC)
-          && (gpuTemperaturePeak === null || gpu.temperatureC > gpuTemperaturePeak.value)) {
-          gpuTemperaturePeak = { value: gpu.temperatureC, label }
-        }
-        if (isFiniteNumber(gpu.powerW) && isFiniteNumber(gpu.powerLimitW) && gpu.powerLimitW > 0) {
-          const powerPercent = (gpu.powerW / gpu.powerLimitW) * 100
-          if (gpuPowerPeak === null || powerPercent > gpuPowerPeak.percent) {
-            gpuPowerPeak = {
-              percent: powerPercent,
-              powerW: gpu.powerW,
-              limitW: gpu.powerLimitW,
-              label,
-            }
-          }
-        }
-      })
+      const activeAlertList = activeAlerts.filter(event => (
+        event !== null && typeof event === 'object' && typeof event.ruleId === 'string'
+      ))
+      const criticalAlertCount = activeAlertList.filter(event => event.severity === 'critical').length
+      const warningAlertCount = activeAlertList.length - criticalAlertCount
 
       let summary
       if (stale) {
         summary = { tone: 'warn', text: t('stale') }
+      } else if (activeAlertList.length > 0) {
+        const text = criticalAlertCount > 0
+          ? warningAlertCount > 0
+            ? t('statusActiveMixed', { critical: criticalAlertCount, warning: warningAlertCount })
+            : t('statusActiveCritical', { count: criticalAlertCount })
+          : t('statusActiveWarning', { count: warningAlertCount })
+        summary = { tone: criticalAlertCount > 0 ? 'error' : 'warn', text }
+      } else if (historySpan < SUSTAINED_MS) {
+        summary = { tone: 'idle', text: t('statusWarmup') }
+      } else if (hasUnavailable) {
+        summary = { tone: 'idle', text: t('statusPartial') }
       } else {
-        const alerts = []
-        if (diskAlert) {
-          alerts.push({
-            tone: alertTone(worstDisk.percent, HIGH_DISK) || 'warn',
-            text: t('statusDiskLow', {
-              id: worstDisk.id || '—',
-              percent: formatPercent(worstDisk.percent),
-            }),
-          })
-        }
-        if (gpuTemperaturePeak !== null && gpuTemperaturePeak.value >= GPU_TEMP_WARN) {
-          alerts.push({
-            tone: alertTone(gpuTemperaturePeak.value, GPU_TEMP_WARN) || 'warn',
-            text: t('gpuTempHigh', {
-              name: gpuTemperaturePeak.label,
-              temp: trimFixed(gpuTemperaturePeak.value, 1),
-            }),
-          })
-        }
-        if (memoryStreak >= SUSTAINED_MS) {
-          alerts.push({
-            tone: alertTone(memory.percent, HIGH_MEMORY) || 'warn',
-            text: t('statusMemoryHigh', { duration: formatDuration(memoryStreak, t) }),
-          })
-        }
-        if (cpuStreak >= SUSTAINED_MS) {
-          alerts.push({
-            tone: alertTone(cpu.percent, HIGH_CPU) || 'warn',
-            text: t('statusCpuHigh', { duration: formatDuration(cpuStreak, t) }),
-          })
-        }
-        if (gpuStreak >= SUSTAINED_MS) {
-          alerts.push({
-            tone: alertTone(lastGpuMax, HIGH_GPU) || 'warn',
-            text: t('statusGpuHigh', { duration: formatDuration(gpuStreak, t) }),
-          })
-        }
-        if (gpuPowerPeak !== null && gpuPowerPeak.percent >= GPU_POWER_WARN) {
-          alerts.push({
-            tone: alertTone(gpuPowerPeak.percent, GPU_POWER_WARN) || 'warn',
-            text: t('gpuPowerHigh', {
-              name: gpuPowerPeak.label,
-              draw: trimFixed(gpuPowerPeak.powerW, 1),
-              limit: trimFixed(gpuPowerPeak.limitW, 1),
-            }),
-          })
-        }
-        const primary = alerts.find(item => item.tone === 'error') ?? alerts[0] ?? null
-        if (primary !== null) {
-          const more = alerts.length - 1
-          summary = more > 0
-            ? { ...primary, text: `${primary.text} · ${t('statusMoreAlerts', { count: more })}` }
-            : primary
-        } else if (historySpan < SUSTAINED_MS) summary = { tone: 'idle', text: t('statusWarmup') }
-        else if (hasUnavailable) summary = { tone: 'idle', text: t('statusPartial') }
-        else summary = { tone: 'ok', text: t('statusOk') }
+        summary = { tone: 'ok', text: t('statusOk') }
       }
 
       const cpuValue = formatPercent(cpu.percent)
@@ -1487,21 +1934,23 @@ window.__ModuleLoader__.load({
       const cpuPerCore = Array.isArray(cpu.perCore) ? cpu.perCore : []
       const cpuDetails = [cpuModel, cpuCores]
       if (!hasPerCore) cpuDetails.push(t('perCoreUnavailable'))
-      if (processSupported) {
-        if (topCpuProcesses.length > 0) {
-          cpuDetails.push({ text: t('topCpuTitle'), heading: true })
-          cpuDetails.push(...processDetails(topCpuProcesses, 'cpu', t))
+      if (showProcesses) {
+        if (processSupported) {
+          if (topCpuProcesses.length > 0) {
+            cpuDetails.push({ text: t('topCpuTitle'), heading: true })
+            cpuDetails.push(...processDetails(topCpuProcesses, 'cpu', t))
+          } else {
+            cpuDetails.push(t('processCpuCollecting'))
+          }
         } else {
-          cpuDetails.push(t('processCpuCollecting'))
+          cpuDetails.push(t('processUnavailable'))
         }
-      } else {
-        cpuDetails.push(t('processUnavailable'))
       }
       if (cpuPoints.length >= 2) {
         const stats = meanAndPeak(cpuPoints)
         cpuDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
       } else if (isFiniteNumber(cpu.percent)) {
-        cpuDetails.push(t('trendCollecting'))
+        cpuDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
       }
       const memoryValue = formatPercent(memory.percent)
       const memoryDetail = t('memoryDetail', {
@@ -1526,21 +1975,23 @@ window.__ModuleLoader__.load({
         || !isFiniteNumber(memory.commitLimitBytes)) {
         memoryDetails.push(t('memoryExtendedUnavailable'))
       }
-      if (processSupported) {
-        if (topMemoryProcesses.length > 0) {
-          memoryDetails.push({ text: t('topMemoryTitle'), heading: true })
-          memoryDetails.push(...processDetails(topMemoryProcesses, 'memory', t))
+      if (showProcesses) {
+        if (processSupported) {
+          if (topMemoryProcesses.length > 0) {
+            memoryDetails.push({ text: t('topMemoryTitle'), heading: true })
+            memoryDetails.push(...processDetails(topMemoryProcesses, 'memory', t))
+          } else {
+            memoryDetails.push(t('processMemoryCollecting'))
+          }
         } else {
-          memoryDetails.push(t('processMemoryCollecting'))
+          memoryDetails.push(t('processUnavailable'))
         }
-      } else {
-        memoryDetails.push(t('processUnavailable'))
       }
       if (memoryPoints.length >= 2) {
         const stats = meanAndPeak(memoryPoints)
         memoryDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
       } else if (isFiniteNumber(memory.percent)) {
-        memoryDetails.push(t('trendCollecting'))
+        memoryDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
       }
 
       const sections = []
@@ -1549,36 +2000,77 @@ window.__ModuleLoader__.load({
         key: 'summary',
         className: 'dsh-sysmon__summary dsh-sysmon__summary--' + summary.tone,
       },
-      h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
-      h('span', { className: 'dsh-sysmon__summaryText', role: 'status' }, summary.text)))
+      h('span', { className: 'dsh-sysmon__summaryMain' },
+        h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
+        h('span', { className: 'dsh-sysmon__summaryText', role: 'status' }, summary.text)),
+      h('select', {
+        className: 'dsh-sysmon__rangeSelect',
+        'data-action': 'trend-range',
+        'aria-label': t('trendRangeLabel'),
+        title: t('trendRangeLabel'),
+        value: trendRange.id,
+        onChange: event => snapshotStore.setTrendRange(event.target.value),
+      }, TREND_RANGES.map(item => h('option', { key: item.id, value: item.id }, t(item.labelKey)))),
+      h('button', {
+        type: 'button',
+        className: 'dsh-sysmon__eventsButton',
+        'data-action': 'toggle-events',
+        'aria-expanded': state.eventsOpen === true,
+        onClick: () => snapshotStore.toggleEvents(),
+      }, t('eventsToggle'))))
 
-      sections.push(h(Metric, {
-        key: 'cpu',
-        metricKey: 'cpu',
-        label: t('cpu'),
-        value: cpuValue,
-        percent: cpu.percent,
-        details: cpuDetails,
-        points: cpuPoints,
-        extra: cpuPerCore.length > 0 ? h(CoreBars, { values: cpuPerCore, t }) : undefined,
-        tone: alertTone(cpu.percent, HIGH_CPU),
-        open: isOpen('cpu'),
-        onToggle: () => toggleMetric('cpu'),
-      }))
-      sections.push(h(Metric, {
-        key: 'memory',
-        metricKey: 'memory',
-        label: t('memory'),
-        value: memoryValue,
-        percent: memory.percent,
-        details: memoryDetails,
-        points: memoryPoints,
-        tone: alertTone(memory.percent, HIGH_MEMORY),
-        open: isOpen('memory'),
-        onToggle: () => toggleMetric('memory'),
-      }))
+      if (activeAlertList.length > 0) {
+        sections.push(h('div', {
+          key: 'active-alerts',
+          className: 'dsh-sysmon__alerts',
+          role: 'region',
+          'aria-label': t('eventsHistoryTitle'),
+        }, activeAlertList.map(event => h(AlertCard, { key: event.id, event, t }))))
+      }
 
-      if (disks.length === 0) {
+      if (state.eventsOpen === true) {
+        const eventItems = Array.isArray(state.events) ? state.events.slice(0, EVENT_HISTORY_LIMIT) : []
+        sections.push(h('div', { key: 'events-history', className: 'dsh-sysmon__events' },
+          h('div', { className: 'dsh-sysmon__eventsTitle' }, t('eventsHistoryTitle')),
+          eventItems.length === 0
+            ? h('div', { className: 'dsh-sysmon__eventsEmpty' },
+              t(state.historyError ? 'historyFailed' : state.historyLoading ? 'historyLoading' : 'eventsEmpty'))
+            : eventItems.map(event => h(AlertCard, { key: event.id, event, t }))))
+      }
+
+      if (showCpu) {
+        sections.push(h(Metric, {
+          key: 'cpu',
+          metricKey: 'cpu',
+          label: t('cpu'),
+          value: cpuValue,
+          percent: cpu.percent,
+          details: cpuDetails,
+          points: cpuPoints,
+          windowMs: rangeMs,
+          extra: cpuPerCore.length > 0 ? h(CoreBars, { values: cpuPerCore, t }) : undefined,
+          tone: alertTone(cpu.percent, thresholds.cpu),
+          open: isOpen('cpu'),
+          onToggle: () => toggleMetric('cpu'),
+        }))
+      }
+      if (showMemory) {
+        sections.push(h(Metric, {
+          key: 'memory',
+          metricKey: 'memory',
+          label: t('memory'),
+          value: memoryValue,
+          percent: memory.percent,
+          details: memoryDetails,
+          points: memoryPoints,
+          windowMs: rangeMs,
+          tone: alertTone(memoryPressure, thresholds.memory),
+          open: isOpen('memory'),
+          onToggle: () => toggleMetric('memory'),
+        }))
+      }
+
+      if (showDisks && disks.length === 0) {
         sections.push(h(Metric, {
           key: 'disk-empty',
           metricKey: 'disk-empty',
@@ -1589,13 +2081,13 @@ window.__ModuleLoader__.load({
           open: isOpen('disk-empty'),
           onToggle: () => toggleMetric('disk-empty'),
         }))
-      } else {
+      } else if (showDisks) {
         disks.forEach((disk, index) => {
           const diskDetail = t('diskDetail', {
             used: formatBytes(disk.usedBytes),
             total: formatBytes(disk.totalBytes),
           })
-          const diskPoints = seriesFor(trendHistory, sample => sample.disks?.[disk.id])
+          const diskPoints = seriesFor(chartHistory, sample => sample.disks?.[disk.id])
           const diskDetails = disk.label ? [disk.label, diskDetail] : [diskDetail]
           if (isFiniteNumber(disk.freeBytes)) {
             diskDetails.push(t('diskFree', { free: formatBytes(disk.freeBytes) }))
@@ -1615,7 +2107,7 @@ window.__ModuleLoader__.load({
               peak: formatPercent(stats.peak),
             }))
           } else if (isFiniteNumber(disk.percent)) {
-            diskDetails.push(t('trendCollecting'))
+            diskDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
           }
           sections.push(h(Metric, {
             key: `disk-${index}`,
@@ -1625,14 +2117,15 @@ window.__ModuleLoader__.load({
             percent: disk.percent,
             details: diskDetails,
             points: diskPoints,
-            tone: alertTone(disk.percent, HIGH_DISK),
+            windowMs: rangeMs,
+            tone: alertTone(disk.percent, thresholds.disk),
             open: isOpen(`disk-${index}`),
             onToggle: () => toggleMetric(`disk-${index}`),
           }))
         })
       }
 
-      if (gpus.length === 0) {
+      if (showGpu && gpus.length === 0) {
         sections.push(h(Metric, {
           key: 'gpu-empty',
           metricKey: 'gpu-empty',
@@ -1643,7 +2136,7 @@ window.__ModuleLoader__.load({
           open: isOpen('gpu-empty'),
           onToggle: () => toggleMetric('gpu-empty'),
         }))
-      } else {
+      } else if (showGpu) {
         gpus.forEach((gpu, index) => {
           const gpuLabel = gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu')
           const details = [gpu.name || t('gpu')]
@@ -1668,22 +2161,22 @@ window.__ModuleLoader__.load({
             parts.push(`${trimFixed(gpu.powerW, 1)} W`)
           }
           if (parts.length > 0) details.push(parts.join(' · '))
-          if (isFiniteNumber(gpu.temperatureC) && gpu.temperatureC >= GPU_TEMP_WARN) {
+          if (isFiniteNumber(gpu.temperatureC) && gpu.temperatureC >= thresholds.gpuTemp) {
             details.push({
               text: t('gpuTempHigh', { name: gpuLabel, temp: trimFixed(gpu.temperatureC, 1) }),
-              tone: alertTone(gpu.temperatureC, GPU_TEMP_WARN) || 'warn',
+              tone: alertTone(gpu.temperatureC, thresholds.gpuTemp) || 'warn',
             })
           }
           if (isFiniteNumber(gpu.powerW) && isFiniteNumber(gpu.powerLimitW) && gpu.powerLimitW > 0) {
             const powerPercent = (gpu.powerW / gpu.powerLimitW) * 100
-            if (powerPercent >= GPU_POWER_WARN) {
+            if (powerPercent >= thresholds.gpuPower) {
               details.push({
                 text: t('gpuPowerHigh', {
                   name: gpuLabel,
                   draw: trimFixed(gpu.powerW, 1),
                   limit: trimFixed(gpu.powerLimitW, 1),
                 }),
-                tone: alertTone(powerPercent, GPU_POWER_WARN) || 'warn',
+                tone: alertTone(powerPercent, thresholds.gpuPower) || 'warn',
               })
             }
           }
@@ -1694,7 +2187,7 @@ window.__ModuleLoader__.load({
               || !isFiniteNumber(gpu.powerLimitW))) {
             details.push(t('gpuDetailUnavailable'))
           }
-          const gpuPoints = seriesFor(trendHistory, sample => sample.gpus?.[index])
+          const gpuPoints = seriesFor(chartHistory, sample => sample.gpus?.[index])
           if (gpuPoints.length >= 2) {
             const stats = meanAndPeak(gpuPoints)
             details.push(t('trendStats', {
@@ -1702,7 +2195,7 @@ window.__ModuleLoader__.load({
               peak: formatPercent(stats.peak),
             }))
           } else if (isFiniteNumber(gpu.percent)) {
-            details.push(t('trendCollecting'))
+            details.push(chartReady ? t('trendCollecting') : t('historyLoading'))
           }
           sections.push(h(Metric, {
             key: `gpu-${index}`,
@@ -1712,7 +2205,8 @@ window.__ModuleLoader__.load({
             percent: gpu.percent,
             details,
             points: gpuPoints,
-            tone: alertTone(gpu.percent, HIGH_GPU),
+            windowMs: rangeMs,
+            tone: alertTone(gpu.percent, thresholds.gpu),
             open: isOpen(`gpu-${index}`),
             onToggle: () => toggleMetric(`gpu-${index}`),
           }))
@@ -1728,10 +2222,9 @@ window.__ModuleLoader__.load({
         networkValue = t('unavailable')
         networkDetails = [t('networkErrorDetail')]
       } else if (hasNetworkReading) {
-        networkValue = t('networkValue', {
-          down: formatRate(network.downBps),
-          up: formatRate(network.upBps),
-        })
+        networkValue = h(React.Fragment, null,
+          h('span', { className: 'dsh-sysmon__valuePart' }, `↓ ${formatRate(network.downBps)}`),
+          h('span', { className: 'dsh-sysmon__valuePart' }, `↑ ${formatRate(network.upBps)}`))
         networkDetails = [t('networkSubtitle')]
       } else {
         networkValue = t('sampling')
@@ -1755,22 +2248,35 @@ window.__ModuleLoader__.load({
             up: upStats === null ? '—' : formatRate(upStats.peak),
           }))
         } else {
-          networkDetails.push(t('trendCollecting'))
+          networkDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
         }
       }
-      sections.push(h(Metric, {
-        key: 'network',
-        metricKey: 'network',
-        label: t('network'),
-        value: networkValue,
-        details: networkDetails,
-        points: networkTotalPoints,
-        open: isOpen('network'),
-        onToggle: () => toggleMetric('network'),
-      }))
+      if (showNetwork) {
+        sections.push(h(Metric, {
+          key: 'network',
+          metricKey: 'network',
+          label: t('network'),
+          value: networkValue,
+          details: networkDetails,
+          points: networkTotalPoints,
+          windowMs: rangeMs,
+          open: isOpen('network'),
+          onToggle: () => toggleMetric('network'),
+        }))
+      }
 
       const energyDetails = [t('energyScope')]
       if (energySupported) {
+        if (energyMonitoringStartedAt !== null && energyObservedMs !== null) {
+          energyDetails.push(t('energyMonitoringSince', {
+            time: formatResetTime(energyMonitoringStartedAt),
+            duration: formatDuration(energyObservedMs, t),
+          }))
+        }
+        if (energyCpuBootAt !== null) {
+          energyDetails.push(t('energyBootAt', { time: formatResetTime(energyCpuBootAt) }))
+        }
+        if (energyGpuSupported) energyDetails.push(t('energyGpuBaseline'))
         energyDetails.push(t('energyPriceLine', { value: formatYuan(electricityPrice) }))
         if (energyCpuSupported) {
           energyDetails.push(t('energyCpuLine', { value: formatEnergy(energyCpuWh) }))
@@ -1796,6 +2302,11 @@ window.__ModuleLoader__.load({
         }
         if (isFiniteNumber(energy.resetAt)) {
           energyDetails.push(t('energyResetAt', { time: formatResetTime(energy.resetAt) }))
+          if (isFiniteNumber(data.ts) && data.ts >= energy.resetAt) {
+            energyDetails.push(t('energyResetElapsed', {
+              duration: formatDuration(data.ts - energy.resetAt, t),
+            }))
+          }
         }
         if (energyGpuSupported
           && isFiniteNumber(energy.gpuTotalDevices)
@@ -1809,13 +2320,7 @@ window.__ModuleLoader__.load({
       } else {
         energyDetails.push(t('energyUnavailable'))
       }
-      const energyLabel = energyCpuSupported && energyGpuSupported
-        ? t('energyCombined')
-        : energyCpuSupported
-          ? t('energyCpuOnly')
-          : energyGpuSupported
-            ? t('energyGpuOnly')
-            : t('energy')
+      const energyLabel = t('energy')
       const energyValueText = energySupported
         ? t(energySinceResetWh !== null ? 'energyResetShort' : 'energyTotalShort', {
           value: formatEnergy(energyValueWh),
@@ -1858,19 +2363,22 @@ window.__ModuleLoader__.load({
           stats: trendStatsFor(gpuPowerPoints, formatWatts, t),
         })
       }
-      sections.push(h(Metric, {
-        key: 'energy',
-        metricKey: 'energy',
-        label: energyLabel,
-        value: energyValueText,
-        details: energyDetails,
-        points: null,
-        after: powerTrendRows.length > 0
-          ? h(PowerTrends, { title: t('powerTrendsTitle'), rows: powerTrendRows })
-          : undefined,
-        open: isOpen('energy'),
-        onToggle: () => toggleMetric('energy'),
-      }))
+      if (showEnergy) {
+        sections.push(h(Metric, {
+          key: 'energy',
+          metricKey: 'energy',
+          label: energyLabel,
+          value: energyValueText,
+          details: energyDetails,
+          points: energyPoints,
+          windowMs: rangeMs,
+          after: powerTrendRows.length > 0
+            ? h(PowerTrends, { title: t('powerTrendsTitle'), rows: powerTrendRows, windowMs: rangeMs })
+            : undefined,
+          open: isOpen('energy'),
+          onToggle: () => toggleMetric('energy'),
+        }))
+      }
 
       const resetting = state.resetting === true
       if (!stale) {
@@ -1906,13 +2414,88 @@ window.__ModuleLoader__.load({
         }, sections))
     }
 
+    function parseBoundedNumber(value, min, max, digits = 0) {
+      const trimmed = String(value ?? '').trim()
+      if (trimmed === '') return null
+      const number = Number(trimmed)
+      if (!Number.isFinite(number) || number < min || number > max) return null
+      const scale = 10 ** digits
+      return Math.round(number * scale) / scale
+    }
+
+    function settingsDraftFromSnapshot(snapshot) {
+      const value = snapshot?.value ?? {}
+      const text = field => formatPriceInput(
+        isFiniteNumber(value[field]) ? value[field] : SETTINGS_DEFAULTS[field],
+      )
+      const bool = field => (
+        typeof value[field] === 'boolean' ? value[field] : SETTINGS_DEFAULTS[field]
+      )
+      return {
+        electricityPriceYuanPerKwh: text('electricityPriceYuanPerKwh'),
+        samplingIntervalSeconds: text('samplingIntervalSeconds'),
+        alertCpuEnabled: bool('alertCpuEnabled'),
+        cpuThresholdPercent: text('cpuThresholdPercent'),
+        cpuDurationSeconds: text('cpuDurationSeconds'),
+        alertMemoryEnabled: bool('alertMemoryEnabled'),
+        memoryPressureThresholdPercent: text('memoryPressureThresholdPercent'),
+        memoryDurationSeconds: text('memoryDurationSeconds'),
+        alertDiskEnabled: bool('alertDiskEnabled'),
+        diskThresholdPercent: text('diskThresholdPercent'),
+        alertGpuEnabled: bool('alertGpuEnabled'),
+        gpuThresholdPercent: text('gpuThresholdPercent'),
+        gpuDurationSeconds: text('gpuDurationSeconds'),
+        showCpu: bool('showCpu'),
+        showMemory: bool('showMemory'),
+        showDisks: bool('showDisks'),
+        showGpu: bool('showGpu'),
+        showNetwork: bool('showNetwork'),
+        showProcesses: bool('showProcesses'),
+        showEnergy: bool('showEnergy'),
+      }
+    }
+
+    function settingsPayloadFromDraft(draft) {
+      const price = parsePriceInput(draft.electricityPriceYuanPerKwh)
+      const sampling = parseBoundedNumber(draft.samplingIntervalSeconds, 1, 60)
+      const cpuThreshold = parseBoundedNumber(draft.cpuThresholdPercent, 1, 100, 1)
+      const cpuDuration = parseBoundedNumber(draft.cpuDurationSeconds, 30, 900)
+      const memoryThreshold = parseBoundedNumber(draft.memoryPressureThresholdPercent, 1, 100, 1)
+      const memoryDuration = parseBoundedNumber(draft.memoryDurationSeconds, 30, 900)
+      const diskThreshold = parseBoundedNumber(draft.diskThresholdPercent, 1, 100, 1)
+      const gpuThreshold = parseBoundedNumber(draft.gpuThresholdPercent, 1, 100, 1)
+      const gpuDuration = parseBoundedNumber(draft.gpuDurationSeconds, 30, 900)
+      if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
+        || memoryThreshold === null || memoryDuration === null || diskThreshold === null
+        || gpuThreshold === null || gpuDuration === null) return null
+      return {
+        electricityPriceYuanPerKwh: price,
+        samplingIntervalSeconds: sampling,
+        alertCpuEnabled: draft.alertCpuEnabled === true,
+        cpuThresholdPercent: cpuThreshold,
+        cpuDurationSeconds: cpuDuration,
+        alertMemoryEnabled: draft.alertMemoryEnabled === true,
+        memoryPressureThresholdPercent: memoryThreshold,
+        memoryDurationSeconds: memoryDuration,
+        alertDiskEnabled: draft.alertDiskEnabled === true,
+        diskThresholdPercent: diskThreshold,
+        alertGpuEnabled: draft.alertGpuEnabled === true,
+        gpuThresholdPercent: gpuThreshold,
+        gpuDurationSeconds: gpuDuration,
+        showCpu: draft.showCpu === true,
+        showMemory: draft.showMemory === true,
+        showDisks: draft.showDisks === true,
+        showGpu: draft.showGpu === true,
+        showNetwork: draft.showNetwork === true,
+        showProcesses: draft.showProcesses === true,
+        showEnergy: draft.showEnergy === true,
+      }
+    }
+
     function SystemMonitorSettings({ t, configForm }) {
       const initialSnapshot = configForm.getSnapshot()
-      const initialPrice = initialSnapshot?.value?.electricityPriceYuanPerKwh
       const [snapshot, setSnapshot] = React.useState(initialSnapshot)
-      const [draft, setDraft] = React.useState(() => formatPriceInput(
-        isFiniteNumber(initialPrice) ? initialPrice : DEFAULT_ELECTRICITY_PRICE,
-      ))
+      const [draft, setDraft] = React.useState(() => settingsDraftFromSnapshot(initialSnapshot))
       const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState(null)
 
@@ -1922,34 +2505,9 @@ window.__ModuleLoader__.load({
         return configForm.subscribe(sync)
       }, [configForm])
 
-      const configuredPrice = snapshot?.value?.electricityPriceYuanPerKwh
-      const serverPrice = isFiniteNumber(configuredPrice) ? configuredPrice : DEFAULT_ELECTRICITY_PRICE
       React.useEffect(() => {
-        setDraft(formatPriceInput(serverPrice))
-      }, [serverPrice])
-
-      const save = async () => {
-        const price = parsePriceInput(draft)
-        if (price === null) {
-          setNotice({ kind: 'error', text: t('settingsInvalid') })
-          return
-        }
-        setSaving(true)
-        setNotice(null)
-        try {
-          const accepted = await configForm.set(SETTINGS_FIELD, price)
-          if (accepted) {
-            setNotice({ kind: 'success', text: t('settingsSaved') })
-            setDraft(formatPriceInput(price))
-          } else {
-            setNotice({ kind: 'error', text: t('settingsSaveFailed') })
-          }
-        } catch {
-          setNotice({ kind: 'error', text: t('settingsSaveFailed') })
-        } finally {
-          setSaving(false)
-        }
-      }
+        setDraft(settingsDraftFromSnapshot(snapshot))
+      }, [snapshot.revision])
 
       const status = snapshot?.status
       if (status !== 'ready') {
@@ -1962,6 +2520,129 @@ window.__ModuleLoader__.load({
       }
 
       const writable = snapshot.writable !== false
+      const serverPrice = isFiniteNumber(snapshot.value?.electricityPriceYuanPerKwh)
+        ? snapshot.value.electricityPriceYuanPerKwh
+        : DEFAULT_ELECTRICITY_PRICE
+      const updateDraft = (field, value) => {
+        setDraft(previous => ({ ...previous, [field]: value }))
+        if (notice !== null) setNotice(null)
+      }
+
+      const save = async () => {
+        const payload = settingsPayloadFromDraft(draft)
+        if (payload === null) {
+          setNotice({ kind: 'error', text: t('settingsInvalid') })
+          return
+        }
+        const operations = []
+        for (const [field, value] of Object.entries(payload)) {
+          const current = snapshot.value?.[field] ?? SETTINGS_DEFAULTS[field]
+          if (!Object.is(current, value)) operations.push({ op: 'set', path: [field], value })
+        }
+        if (operations.length === 0) {
+          setNotice({ kind: 'success', text: t('settingsSaved') })
+          return
+        }
+        setSaving(true)
+        setNotice(null)
+        try {
+          const accepted = await configForm.mutate(operations, snapshot.revision)
+          setNotice(accepted
+            ? { kind: 'success', text: t('settingsSaved') }
+            : { kind: 'error', text: t('settingsSaveFailed') })
+        } catch {
+          setNotice({ kind: 'error', text: t('settingsSaveFailed') })
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const restoreDefaults = async () => {
+        setSaving(true)
+        setNotice(null)
+        try {
+          const operations = Object.keys(SETTINGS_DEFAULTS).map(field => ({ op: 'unset', path: [field] }))
+          const accepted = await configForm.mutate(operations, snapshot.revision)
+          setNotice(accepted
+            ? { kind: 'success', text: t('settingsDefaultsRestored') }
+            : { kind: 'error', text: t('settingsSaveFailed') })
+        } catch {
+          setNotice({ kind: 'error', text: t('settingsSaveFailed') })
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      const numberField = (field, visibleLabel, ariaLabel, min, max, step) => h('label', {
+        className: 'dsh-sysmonSettings__field',
+      },
+      h('span', { className: 'dsh-sysmonSettings__label' }, visibleLabel),
+      h('input', {
+        type: 'number',
+        min,
+        max,
+        step,
+        inputMode: step < 1 ? 'decimal' : 'numeric',
+        className: 'dsh-sysmonSettings__input dsh-sysmonSettings__input--number',
+        'data-field': field,
+        'aria-label': ariaLabel,
+        'aria-invalid': notice?.kind === 'error' ? 'true' : undefined,
+        value: draft[field],
+        disabled: saving || !writable,
+        onChange: event => updateDraft(field, event.target.value),
+      }))
+
+      const alertRule = ({ key, enabledField, labelKey, thresholdField, durationField }) => {
+        const label = t(labelKey)
+        return h('div', { key, className: 'dsh-sysmonSettings__rule' },
+          h('label', { className: 'dsh-sysmonSettings__check' },
+            h('input', {
+              type: 'checkbox',
+              'data-field': enabledField,
+              checked: draft[enabledField] === true,
+              disabled: saving || !writable,
+              onChange: event => updateDraft(enabledField, event.target.checked),
+            }),
+            h('span', { className: 'dsh-sysmonSettings__ruleName' }, label)),
+          h('div', { className: 'dsh-sysmonSettings__ruleFields' },
+            numberField(
+              thresholdField,
+              t('settingsThresholdLabel'),
+              `${label} ${t('settingsThresholdLabel')}`,
+              1,
+              100,
+              1,
+            ),
+            durationField === null
+              ? null
+              : numberField(
+                durationField,
+                t('settingsDurationLabel'),
+                `${label} ${t('settingsDurationLabel')}`,
+                30,
+                900,
+                1,
+              )))
+      }
+
+      const displayToggle = (field, labelKey) => h('label', {
+        key: field,
+        className: 'dsh-sysmonSettings__check',
+      },
+      h('input', {
+        type: 'checkbox',
+        'data-field': field,
+        checked: draft[field] === true,
+        disabled: saving || !writable,
+        onChange: event => updateDraft(field, event.target.checked),
+      }),
+      h('span', null, t(labelKey)))
+
+      const samplingValue = Number(draft.samplingIntervalSeconds)
+      const samplingOptions = Number.isInteger(samplingValue) && !SAMPLING_INTERVALS.includes(samplingValue)
+        ? [...SAMPLING_INTERVALS, samplingValue].sort((left, right) => left - right)
+        : SAMPLING_INTERVALS
+
       return h(React.Fragment, null,
         h('style', null, STYLE),
         h('div', {
@@ -1972,6 +2653,7 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'dsh-sysmonSettings__heading' }, t('settingsTitle')),
         h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDescription')),
+
         h('label', { className: 'dsh-sysmonSettings__field' },
           h('span', { className: 'dsh-sysmonSettings__label' }, t('settingsPriceLabel')),
           h('span', { className: 'dsh-sysmonSettings__row' },
@@ -1984,26 +2666,93 @@ window.__ModuleLoader__.load({
               className: 'dsh-sysmonSettings__input',
               'data-field': SETTINGS_FIELD,
               'aria-invalid': notice?.kind === 'error' ? 'true' : undefined,
-              value: draft,
+              value: draft.electricityPriceYuanPerKwh,
               disabled: saving || !writable,
-              onChange: event => {
-                setDraft(event.target.value)
-                if (notice !== null) setNotice(null)
-              },
+              onChange: event => updateDraft('electricityPriceYuanPerKwh', event.target.value),
             }),
             h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsPriceUnit')))),
         h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsCurrent', {
           value: `${formatYuan(serverPrice)} / kWh`,
         })),
         h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDefaultHint')),
+
+        h('div', { className: 'dsh-sysmonSettings__section' },
+          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsSamplingLabel')),
+          h('div', { className: 'dsh-sysmonSettings__row' },
+            h('select', {
+              className: 'dsh-sysmonSettings__input dsh-sysmonSettings__select',
+              'data-field': 'samplingIntervalSeconds',
+              'aria-label': t('settingsSamplingLabel'),
+              value: draft.samplingIntervalSeconds,
+              disabled: saving || !writable,
+              onChange: event => updateDraft('samplingIntervalSeconds', event.target.value),
+            }, samplingOptions.map(seconds => h('option', { key: seconds, value: String(seconds) }, `${seconds} ${t('settingsSamplingUnit')}`))),
+            h('span', { className: 'dsh-sysmonSettings__unit' }, t('settingsSamplingUnit'))),
+          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsSamplingHint'))),
+
+        h('div', { className: 'dsh-sysmonSettings__section' },
+          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsAlertsTitle')),
+          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsAlertsHint')),
+          [
+            {
+              key: 'cpu',
+              enabledField: 'alertCpuEnabled',
+              labelKey: 'settingsAlertCpu',
+              thresholdField: 'cpuThresholdPercent',
+              durationField: 'cpuDurationSeconds',
+            },
+            {
+              key: 'memory',
+              enabledField: 'alertMemoryEnabled',
+              labelKey: 'settingsAlertMemory',
+              thresholdField: 'memoryPressureThresholdPercent',
+              durationField: 'memoryDurationSeconds',
+            },
+            {
+              key: 'disk',
+              enabledField: 'alertDiskEnabled',
+              labelKey: 'settingsAlertDisk',
+              thresholdField: 'diskThresholdPercent',
+              durationField: null,
+            },
+            {
+              key: 'gpu',
+              enabledField: 'alertGpuEnabled',
+              labelKey: 'settingsAlertGpu',
+              thresholdField: 'gpuThresholdPercent',
+              durationField: 'gpuDurationSeconds',
+            },
+          ].map(alertRule)),
+
+        h('div', { className: 'dsh-sysmonSettings__section' },
+          h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsDisplayTitle')),
+          h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDisplayHint')),
+          h('div', { className: 'dsh-sysmonSettings__checks' },
+            [
+              ['showCpu', 'cpu'],
+              ['showMemory', 'memory'],
+              ['showDisks', 'disk'],
+              ['showGpu', 'gpu'],
+              ['showNetwork', 'network'],
+              ['showProcesses', 'settingsShowProcesses'],
+              ['showEnergy', 'settingsShowEnergy'],
+            ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+
         h('div', { className: 'dsh-sysmonSettings__row' },
           h('button', {
             type: 'button',
             className: 'dsh-sysmonSettings__button',
-            'data-action': 'save-price',
+            'data-action': 'save-settings',
             disabled: saving || !writable,
             onClick: () => { void save() },
-          }, saving ? t('settingsSaving') : t('settingsSave'))),
+          }, saving ? t('settingsSaving') : t('settingsSave')),
+          h('button', {
+            type: 'button',
+            className: 'dsh-sysmonSettings__button dsh-sysmonSettings__button--secondary',
+            'data-action': 'restore-defaults',
+            disabled: saving || !writable,
+            onClick: () => { void restoreDefaults() },
+          }, t('settingsRestoreDefaults'))),
         notice !== null
           ? h('p', {
             className: `dsh-sysmonSettings__status dsh-sysmonSettings__status--${notice.kind}`,

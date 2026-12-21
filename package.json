@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-system-monitor",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
-  "description": "System monitor section for the DeepSeek Harness Session panel: live CPU, memory, disks, GPU, network, top processes, CPU+GPU energy, configurable electricity cost, and power trends.",
+  "description": "System monitor section for the DeepSeek Harness Session panel: live CPU, memory, disks, GPU, network, top processes, CPU+GPU energy, configurable electricity cost, retained history, threshold events, and settings.",
   "license": "MIT",
   "author": "Ruffianjiang",
   "homepage": "https://github.com/Ruffianjiang/dsh-session-system-monitor#readme",
@@ -46,7 +46,8 @@
     "dsh": "^0.3.0-rc.3"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "~3.20.1"
+    "@deepseek-ai/schemastery": "~3.20.1",
+    "zod": "4.6.6"
   },
   "dsh": {
     "bundle": {

@@ -18,15 +18,17 @@ DSH.SO 的静态扫描器可能报告一条 Warning：
 ### 边界与防护
 
 - 不接收任意浏览器参数，不拼接外部输入，不启用 shell；重置接口只接受固定的 `x-dsh-system-monitor: reset` 意图头。
-- 没有第三方依赖；不使用远程脚本。
+- 运行时依赖只有 `@deepseek-ai/schemastery`（配置 Schema）和 `zod`（本地历史 / 事件记录校验）；不使用远程脚本。
 - 所有采样只在本机进行；插件本身不向外发送数据。
-- 只有两个 HTTP 接口：`GET /system-monitor/snapshot` 与 `POST /system-monitor/reset`；都要求已认证的 owner 会话，非 owner 返回 403。重置接口还需要固定的 `x-dsh-system-monitor: reset` 请求头，它只修改插件内存中的 CPU+GPU 能耗基线，不写文件、不执行命令。
+- 只有三个 HTTP 接口：`GET /system-monitor/snapshot`、`GET /system-monitor/history` 与 `POST /system-monitor/reset`；都要求已认证的 owner 会话，非 owner 返回 403。重置接口还需要固定的 `x-dsh-system-monitor: reset` 请求头，它只修改插件自己的累计基线、历史与活动事件，不写硬件计数器、不执行命令。
+- 阈值事件和分钟级紧凑样本写入 DSH 自己的本地存储域 `session_system_monitor`（通过 `ctx.storageDomain`），内容只有时间、百分比、字节速率、功耗、能量等数值；不保存进程名、路径、命令或窗口标题，也不发送到网络。原始 16 分钟历史只在 Host 内存中。
 - Windows 采样辅助进程在插件停用时结束；启动超过 15 秒仍无输出，或首条数据后超过 6 秒没有新输出，会被看门狗终止并自动重启。GPU/网速子采样失败时会清空旧值并显示不可用。
 
 ### 如何核对
 
 - [`lib/monitor.js`](lib/monitor.js)：Windows 采样脚本在文件开头，子进程调用在 `startWindowsNetwork` 中，`nvidia-smi` 与 PowerShell 的 `execFile` 调用也在该文件内。
-- [`index.js`](index.js)：owner 鉴权、快照路由与带意图头的重置路由。
+- [`index.js`](index.js)：owner 鉴权、快照 / 历史路由与带意图头的重置路由。
+- [`lib/history.js`](lib/history.js)：紧凑历史样本、滚动窗口阈值判断、事件状态与本地存储 Schema。
 - [`test/monitor.test.mjs`](test/monitor.test.mjs)：覆盖路由鉴权、实时采样与清理。
 
 如果发现安全问题，请先通过 GitHub 仓库的私有渠道联系维护者；不要在公开 Issue 中粘贴凭据或敏感细节。
