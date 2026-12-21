@@ -58,6 +58,19 @@ function translate(dict) {
   ))
 }
 
+function collectNodes(node, predicate, found = []) {
+  if (Array.isArray(node)) {
+    for (const child of node) collectNodes(child, predicate, found)
+    return found
+  }
+  if (node === null || node === undefined || typeof node !== 'object') return found
+  if (predicate(node)) found.push(node)
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) collectNodes(child, predicate, found)
+  }
+  return found
+}
+
 function createReactHarness() {
   const slots = []
   let cursor = 0
@@ -189,6 +202,7 @@ test('Linux /proc/net/dev parsing skips loopback and sums rx/tx bytes', () => {
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
+  assert.equal(pkg.version, '1.1.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -318,8 +332,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(fetchCalls[0].options.cache, 'no-store')
 
     const dataTree = harness.render(Component, { t })
-    const dataView = harness.collect(harness.expand(dataTree))
+    const dataNodes = harness.expand(dataTree)
+    const dataView = harness.collect(dataNodes)
     const text = dataView.text.join(' ')
+    assert.match(text, /Watching trend…/)
     assert.match(text, /CPU/)
     assert.match(text, /25%/)
     assert.match(text, /Memory/)
@@ -329,16 +345,30 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(text, /GPU/)
     assert.match(text, /10%/)
     assert.match(text, /↓ 1\.17 KB\/s ↑ 300 B\/s/)
-    assert.match(text, /Test CPU/)
-    assert.match(text, /8 logical cores/)
-    assert.match(text, /8 GB used of 16 GB/)
-    assert.match(text, /System/)
-    assert.match(text, /40 GB used of 100 GB/)
-    assert.match(text, /Test GPU/)
-    assert.match(text, /VRAM 2 GB of 8 GB · 42°C · 20 W/)
-    assert.match(text, /All network interfaces combined/)
     assert.match(text, /Live · updates every 2 seconds/)
     assert.ok(dataView.labels.some(label => label.includes('System monitor, updates every 2 seconds')))
+    assert.doesNotMatch(text, /Test CPU/)
+    assert.doesNotMatch(text, /All network interfaces combined/)
+    assert.doesNotMatch(text, /Collecting trend/)
+
+    let buttons = collectNodes(dataNodes, node => node.type === 'button')
+    assert.equal(buttons.length, 5)
+    assert.ok(buttons.every(button => button.props['aria-expanded'] === false))
+    for (const button of buttons) button.props.onClick()
+    const openedTree = harness.render(Component, { t })
+    const openedNodes = harness.expand(openedTree)
+    const openedText = harness.collect(openedNodes).text.join(' ')
+    assert.match(openedText, /Test CPU/)
+    assert.match(openedText, /8 logical cores/)
+    assert.match(openedText, /8 GB used of 16 GB/)
+    assert.match(openedText, /System/)
+    assert.match(openedText, /40 GB used of 100 GB/)
+    assert.match(openedText, /Test GPU/)
+    assert.match(openedText, /VRAM 2 GB of 8 GB · 42°C · 20 W/)
+    assert.match(openedText, /All network interfaces combined/)
+    assert.match(openedText, /Collecting trend…/)
+    buttons = collectNodes(openedNodes, node => node.type === 'button')
+    assert.ok(buttons.every(button => button.props['aria-expanded'] === true))
 
     harness.cleanup()
     harness.reset()
@@ -370,11 +400,78 @@ test('client factory registers the Session panel section and matching zh/en dict
     harness.render(Component, { t })
     await sleep(5)
     const degradedTree = harness.render(Component, { t })
-    const degradedView = harness.collect(harness.expand(degradedTree))
-    const degradedText = degradedView.text.join(' ')
-    assert.match(degradedText, /Unavailable/)
+    const degradedNodesBeforeOpen = harness.expand(degradedTree)
+    assert.match(harness.collect(degradedNodesBeforeOpen).text.join(' '), /Unavailable/)
+    const degradedButtons = collectNodes(degradedNodesBeforeOpen, node => node.type === 'button')
+    for (const button of degradedButtons) button.props.onClick()
+    const degradedNodes = harness.expand(harness.render(Component, { t }))
+    const degradedText = harness.collect(degradedNodes).text.join(' ')
     assert.match(degradedText, /Network speed is temporarily unavailable/)
     assert.match(degradedText, /Live GPU readings are temporarily unavailable/)
+
+    harness.cleanup()
+    harness.reset()
+    const originalDateNow = Date.now
+    const originalSetTimeout = globalThis.setTimeout
+    let fakeNow = 1_800_000_000_000
+    let fakePayload = { ...responseData, cpu: { ...responseData.cpu, percent: 90 } }
+    try {
+      Date.now = () => fakeNow
+      globalThis.fetch = async () => {
+        fakeNow += 5000
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return { ...fakePayload, ts: fakeNow }
+          },
+        }
+      }
+      globalThis.setTimeout = (callback, delay, ...args) => originalSetTimeout(
+        callback,
+        delay === 2000 ? 20 : delay,
+        ...args,
+      )
+      harness.render(Component, { t })
+      await sleep(500)
+      const warningTree = harness.render(Component, { t })
+      const warningNodes = harness.expand(warningTree)
+      const warningText = harness.collect(warningNodes).text.join(' ')
+      assert.match(warningText, /CPU busy for /)
+      const sparkLines = collectNodes(warningNodes, node => node.type === 'polyline')
+      assert.ok(sparkLines.length >= 5)
+      assert.ok(sparkLines.every(line => !line.props.points.includes('NaN')))
+      const warningButtons = collectNodes(warningNodes, node => node.type === 'button')
+      const cpuButton = warningButtons.find(button => button.props['data-metric'] === 'cpu')
+      assert.ok(cpuButton)
+      cpuButton.props.onClick()
+      const warningOpenedView = harness.collect(harness.expand(harness.render(Component, { t })))
+      assert.match(warningOpenedView.text.join(' '), /Trend avg 90% · peak 90%/)
+
+      fakePayload = { ...responseData, cpu: { ...responseData.cpu, percent: 25 } }
+      await sleep(60)
+      const normalText = harness.collect(harness.expand(harness.render(Component, { t }))).text.join(' ')
+      assert.match(normalText, /Running normally/)
+      assert.match(normalText, /Live · updates every 2 seconds/)
+
+      fakePayload = {
+        ...responseData,
+        network: { downBps: null, upBps: null, supported: true, error: true },
+      }
+      await sleep(60)
+      const partialText = harness.collect(harness.expand(harness.render(Component, { t }))).text.join(' ')
+      assert.match(partialText, /Some metrics unavailable/)
+
+      globalThis.fetch = async () => { throw new Error('offline') }
+      await sleep(60)
+      const staleText = harness.collect(harness.expand(harness.render(Component, { t }))).text.join(' ')
+      assert.match(staleText, /Not updated\. Retrying…/)
+      assert.doesNotMatch(staleText, /Live · updates every 2 seconds/)
+    } finally {
+      harness.cleanup()
+      Date.now = originalDateNow
+      globalThis.setTimeout = originalSetTimeout
+    }
   } finally {
     harness.cleanup()
     if (previousFetch === undefined) delete globalThis.fetch

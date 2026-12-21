@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "System monitor",
-    "description": "Adds a System monitor section to the right-side Session panel, beside Environment, Subagents, and Background jobs. It shows live CPU, memory, every fixed disk, each GPU, and network readings; the section updates every 2 seconds and is sampled locally, never uploaded. Network speed sums all interfaces, including virtual adapters, so their traffic may be counted more than once. GPU utilization uses nvidia-smi; when it is unavailable, a detected GPU is shown without live readings."
+    "description": "Adds a System monitor section to the right-side Session panel, beside Environment, Subagents, and Background jobs. It shows live CPU, memory, every fixed disk, each GPU, and network readings; the section updates every 2 seconds and is sampled locally, never uploaded. Each metric has a 60-second sparkline; click a row for details and trend statistics. The top status line highlights low disk space and sustained high CPU, memory, or GPU load. Network speed sums all interfaces, including virtual adapters, so their traffic may be counted more than once. GPU utilization uses nvidia-smi; when it is unavailable, a detected GPU is shown without live readings."
   }
 }

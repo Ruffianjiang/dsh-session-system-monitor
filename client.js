@@ -8,6 +8,15 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_ROUTE = 'system-monitor/snapshot'
     const POLL_MS = 2000
     const FETCH_TIMEOUT_MS = 8000
+    const TREND_WINDOW_MS = 60_000
+    const STREAK_WINDOW_MS = 10 * 60_000
+    const HISTORY_GAP_MS = 6000
+    const HISTORY_LIMIT = 360
+    const SUSTAINED_MS = 30_000
+    const HIGH_CPU = 85
+    const HIGH_MEMORY = 90
+    const HIGH_GPU = 90
+    const HIGH_DISK = 90
 
     const zh = {
       title: '系统监控',
@@ -39,6 +48,19 @@ window.__ModuleLoader__.load({
       networkErrorDetail: '暂时无法读取网络速率',
       networkUnavailableDetail: '当前平台暂不支持网络速率采样',
       refreshNote: '实时 · 每 {seconds} 秒刷新',
+      statusWarmup: '观察趋势中…',
+      statusOk: '运行正常',
+      statusCpuHigh: 'CPU 连续高占用 {duration}',
+      statusMemoryHigh: '内存连续高占用 {duration}',
+      statusGpuHigh: 'GPU 连续高负载 {duration}',
+      statusDiskLow: '磁盘 {id} 剩余空间不足（已用 {percent}）',
+      statusPartial: '部分指标不可用',
+      trendStats: '趋势平均 {avg} · 峰值 {peak}',
+      trendCollecting: '正在收集趋势…',
+      networkTrendAvg: '趋势平均 ↓ {down} ↑ {up}',
+      networkTrendPeak: '趋势峰值 ↓ {down} ↑ {up}',
+      durationSeconds: '{seconds} 秒',
+      durationMinutes: '{minutes} 分 {seconds} 秒',
     }
 
     const en = {
@@ -71,16 +93,29 @@ window.__ModuleLoader__.load({
       networkErrorDetail: 'Network speed is temporarily unavailable',
       networkUnavailableDetail: 'Network speed is not available on this platform',
       refreshNote: 'Live · updates every {seconds} seconds',
+      statusWarmup: 'Watching trend…',
+      statusOk: 'Running normally',
+      statusCpuHigh: 'CPU busy for {duration}',
+      statusMemoryHigh: 'Memory high for {duration}',
+      statusGpuHigh: 'GPU busy for {duration}',
+      statusDiskLow: 'Disk {id} is low on free space ({percent} used)',
+      statusPartial: 'Some metrics unavailable',
+      trendStats: 'Trend avg {avg} · peak {peak}',
+      trendCollecting: 'Collecting trend…',
+      networkTrendAvg: 'Trend avg ↓ {down} ↑ {up}',
+      networkTrendPeak: 'Trend peak ↓ {down} ↑ {up}',
+      durationSeconds: '{seconds}s',
+      durationMinutes: '{minutes}m {seconds}s',
     }
 
     const STYLE = `
 .dsh-sysmon {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 2px;
   box-sizing: border-box;
   min-width: 0;
-  padding: 4px 6px 2px;
+  padding: 2px 0;
   color: var(--dsw-alias-label-primary);
   font-family: inherit;
   font-size: 13px;
@@ -89,24 +124,87 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon--notice {
   gap: 0;
+  padding: 4px 6px 2px;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 18px;
 }
+.dsh-sysmon__summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 6px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-sysmon__summaryText {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dsh-sysmon__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-success-primary);
+}
+.dsh-sysmon__summary--idle .dsh-sysmon__dot {
+  background: var(--dsw-alias-label-tertiary);
+}
+.dsh-sysmon__summary--warn {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-sysmon__summary--warn .dsh-sysmon__dot {
+  background: var(--dsw-alias-state-warn-primary);
+}
+.dsh-sysmon__summary--error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__summary--error .dsh-sysmon__dot {
+  background: var(--dsw-alias-state-error-primary);
+}
 .dsh-sysmon__metric {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
-.dsh-sysmon__head {
+.dsh-sysmon__row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 27px;
+  margin: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 20px;
+  text-align: start;
+  cursor: pointer;
+}
+.dsh-sysmon__row:hover,
+.dsh-sysmon__row[aria-expanded='true'] {
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-sysmon__row:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.dsh-sysmon__row[data-metric='network'] {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.dsh-sysmon__row[data-metric='network'] .dsh-sysmon__spark {
+  margin-left: auto;
 }
 .dsh-sysmon__label {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--dsw-alias-label-secondary);
@@ -115,6 +213,7 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon__value {
   flex: none;
+  margin-left: auto;
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   white-space: nowrap;
@@ -124,6 +223,43 @@ window.__ModuleLoader__.load({
 }
 .dsh-sysmon__value--error {
   color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__spark {
+  flex: none;
+  display: block;
+  width: 48px;
+  height: 18px;
+  overflow: visible;
+  color: var(--dsw-alias-brand-primary);
+}
+.dsh-sysmon__spark--warn {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.dsh-sysmon__spark--error {
+  color: var(--dsw-alias-state-error-primary);
+}
+.dsh-sysmon__spark--empty {
+  opacity: .35;
+}
+.dsh-sysmon__sparkline {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+.dsh-sysmon__chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-sysmon__body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 6px 5px;
 }
 .dsh-sysmon__bar {
   height: 4px;
@@ -156,23 +292,10 @@ window.__ModuleLoader__.load({
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 2px;
+  padding: 4px 6px 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 11px;
   line-height: 16px;
-}
-.dsh-sysmon__dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--dsw-alias-state-success-primary);
-}
-.dsh-sysmon__footer--stale {
-  color: var(--dsw-alias-state-warn-primary);
-}
-.dsh-sysmon__footer--stale .dsh-sysmon__dot {
-  background: var(--dsw-alias-state-warn-primary);
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-sysmon__fill {
@@ -217,41 +340,207 @@ window.__ModuleLoader__.load({
       return `${Math.round(value)}%`
     }
 
-    function usageTone(value) {
-      if (typeof value !== 'number' || !Number.isFinite(value)) return ''
-      if (value >= 90) return 'error'
-      if (value >= 75) return 'warn'
+    function isFiniteNumber(value) {
+      return typeof value === 'number' && Number.isFinite(value)
+    }
+
+    function finiteNumberOrNull(value) {
+      return isFiniteNumber(value) ? value : null
+    }
+
+    function alertTone(value, threshold) {
+      if (!isFiniteNumber(value)) return ''
+      if (value >= threshold + 5) return 'error'
+      if (value >= threshold) return 'warn'
       return ''
     }
 
-    function Metric({ label, value, percent, details = [], tone = '' }) {
-      const numeric = typeof percent === 'number' && Number.isFinite(percent)
+    function formatDuration(ms, t) {
+      const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+      const minutes = Math.floor(totalSeconds / 60)
+      const seconds = totalSeconds % 60
+      if (minutes > 0) return t('durationMinutes', { minutes, seconds })
+      return t('durationSeconds', { seconds })
+    }
+
+    function sampleFromSnapshot(payload, t) {
+      const diskPercents = {}
+      for (const disk of Array.isArray(payload.disks) ? payload.disks : []) {
+        if (disk && typeof disk.id === 'string' && isFiniteNumber(disk.percent)) {
+          diskPercents[disk.id] = disk.percent
+        }
+      }
+      const gpuPercents = []
+      let gpuMax = null
+      for (const gpu of Array.isArray(payload.gpu?.gpus) ? payload.gpu.gpus : []) {
+        const value = finiteNumberOrNull(gpu?.percent)
+        gpuPercents.push(value)
+        if (value !== null) gpuMax = gpuMax === null ? value : Math.max(gpuMax, value)
+      }
+      const down = finiteNumberOrNull(payload.network?.downBps)
+      const up = finiteNumberOrNull(payload.network?.upBps)
+      const networkTotal = down === null && up === null ? null : (down ?? 0) + (up ?? 0)
+      return {
+        ts: payload.ts,
+        t,
+        cpu: finiteNumberOrNull(payload.cpu?.percent),
+        memory: finiteNumberOrNull(payload.memory?.percent),
+        gpus: gpuPercents,
+        gpuMax,
+        down,
+        up,
+        networkTotal,
+        disks: diskPercents,
+      }
+    }
+
+    function appendHistory(history, payload, t) {
+      let next = history.filter(sample => sample.t >= t - STREAK_WINDOW_MS)
+      const last = next[next.length - 1]
+      if (last && t - last.t > HISTORY_GAP_MS) next = []
+      const previous = next[next.length - 1]
+      if (payload.stale !== true && (previous === undefined || payload.ts > previous.ts)) {
+        next.push(sampleFromSnapshot(payload, t))
+        if (next.length > HISTORY_LIMIT) next = next.slice(-HISTORY_LIMIT)
+      }
+      return next
+    }
+
+    function seriesFor(history, read) {
+      const points = []
+      for (const sample of history) {
+        const value = read(sample)
+        if (isFiniteNumber(value)) points.push({ t: sample.t, v: value })
+      }
+      return points
+    }
+
+    function meanAndPeak(points) {
+      if (points.length === 0) return null
+      let sum = 0
+      let peak = -Infinity
+      for (const point of points) {
+        sum += point.v
+        if (point.v > peak) peak = point.v
+      }
+      return { avg: sum / points.length, peak }
+    }
+
+    function sustainedFor(history, read, threshold) {
+      if (history.length === 0) return 0
+      let start = null
+      for (const sample of history) {
+        const value = read(sample)
+        if (isFiniteNumber(value) && value >= threshold) {
+          if (start === null) start = sample.t
+        } else {
+          start = null
+        }
+      }
+      if (start === null) return 0
+      return Math.max(0, history[history.length - 1].t - start)
+    }
+
+    function Sparkline({ points, tone = '' }) {
+      const className = 'dsh-sysmon__spark' + (tone ? ` dsh-sysmon__spark--${tone}` : '')
+      if (!Array.isArray(points) || points.length < 2) {
+        return h('span', {
+          className: className + ' dsh-sysmon__spark--empty',
+          'aria-hidden': 'true',
+        })
+      }
+      const width = 48
+      const height = 18
+      const padX = 1.5
+      const padY = 2
+      let min = Infinity
+      let max = -Infinity
+      for (const point of points) {
+        if (point.v < min) min = point.v
+        if (point.v > max) max = point.v
+      }
+      if (max - min < 1) {
+        const pad = Math.max(0.5, Math.abs(max) * 0.05)
+        min -= pad
+        max += pad
+      }
+      const end = points[points.length - 1].t
+      const windowStart = end - TREND_WINDOW_MS
+      const range = max - min
+      const coords = points.map(point => {
+        const progress = Math.max(0, Math.min(1, (point.t - windowStart) / TREND_WINDOW_MS))
+        const x = padX + progress * (width - padX * 2)
+        const y = height - padY - ((point.v - min) / range) * (height - padY * 2)
+        return `${x.toFixed(2)},${y.toFixed(2)}`
+      }).join(' ')
+      return h('svg', {
+        className,
+        viewBox: `0 0 ${width} ${height}`,
+        width,
+        height,
+        'aria-hidden': 'true',
+      }, h('polyline', {
+        className: 'dsh-sysmon__sparkline',
+        points: coords,
+        vectorEffect: 'non-scaling-stroke',
+      }))
+    }
+
+    function Metric({ metricKey, label, value, percent, tone, points, details, open, onToggle }) {
+      const numeric = isFiniteNumber(percent)
       const width = numeric ? Math.max(0, Math.min(100, percent)) : null
       const valueClass = 'dsh-sysmon__value' + (tone ? ` dsh-sysmon__value--${tone}` : '')
-      const children = [
-        h('div', { key: 'head', className: 'dsh-sysmon__head' },
-          h('span', { className: 'dsh-sysmon__label' }, label),
-          h('span', { className: valueClass }, value)),
-      ]
+      const expanded = open === true
+      const bodyChildren = []
       if (width !== null) {
-        children.push(h('div', { key: 'bar', className: 'dsh-sysmon__bar', 'aria-hidden': 'true' },
-          h('span', {
-            className: 'dsh-sysmon__fill' + (tone ? ` dsh-sysmon__fill--${tone}` : ''),
-            style: { width: `${width}%` },
-          })))
+        bodyChildren.push(h('div', {
+          key: 'bar',
+          className: 'dsh-sysmon__bar',
+          'aria-hidden': 'true',
+        }, h('span', {
+          className: 'dsh-sysmon__fill' + (tone ? ` dsh-sysmon__fill--${tone}` : ''),
+          style: { width: `${width}%` },
+        })))
       }
       details.forEach((text, index) => {
-        children.push(h('div', {
+        bodyChildren.push(h('div', {
           key: `detail-${index}`,
           className: 'dsh-sysmon__detail',
           title: text,
         }, text))
       })
-      return h('div', { className: 'dsh-sysmon__metric' }, children)
+      return h('div', { className: 'dsh-sysmon__metric' },
+        h('button', {
+          type: 'button',
+          className: 'dsh-sysmon__row',
+          'data-metric': metricKey,
+          'aria-expanded': expanded,
+          onClick: onToggle,
+        },
+        h('span', { className: 'dsh-sysmon__label' }, label),
+        h('span', { className: valueClass }, value),
+        h(Sparkline, { points, tone }),
+        h('svg', {
+          className: 'dsh-sysmon__chevron',
+          viewBox: '0 0 12 12',
+          width: 12,
+          height: 12,
+          'aria-hidden': 'true',
+        }, h('path', {
+          d: expanded ? 'M3 7.5 6 4.5 9 7.5' : 'M3 4.5 6 7.5 9 4.5',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }))),
+        expanded
+          ? h('div', { className: 'dsh-sysmon__body' }, bodyChildren)
+          : null)
     }
 
     function useSystemSnapshot() {
-      const [state, setState] = React.useState({ data: null, error: false, loading: true })
+      const [state, setState] = React.useState({ data: null, error: false, loading: true, history: [] })
 
       React.useEffect(() => {
         let active = true
@@ -274,8 +563,15 @@ window.__ModuleLoader__.load({
               throw new Error('Invalid snapshot')
             }
             if (active) {
-              if (payload.ready) setState({ data: payload, error: false, loading: false })
-              else setState(previous => ({ ...previous, error: false, loading: true }))
+              if (payload.ready) {
+                const receivedAt = Date.now()
+                setState(previous => {
+                  const history = appendHistory(previous.history ?? [], payload, receivedAt)
+                  return { ...previous, data: payload, error: false, loading: false, history }
+                })
+              } else {
+                setState(previous => ({ ...previous, error: false, loading: true }))
+              }
             }
           } catch {
             if (active) {
@@ -300,6 +596,11 @@ window.__ModuleLoader__.load({
 
     function SystemMonitorPanel({ t }) {
       const state = useSystemSnapshot()
+      const [expanded, setExpanded] = React.useState({})
+      const toggleMetric = key => {
+        setExpanded(previous => ({ ...previous, [key]: !previous[key] }))
+      }
+      const isOpen = key => expanded[key] === true
 
       if (state.data === null) {
         const text = state.error ? t('error') : t('loading')
@@ -313,6 +614,9 @@ window.__ModuleLoader__.load({
       }
 
       const data = state.data
+      const history = Array.isArray(state.history) ? state.history : []
+      const trendEnd = history.length > 0 ? history[history.length - 1].t : 0
+      const trendHistory = history.filter(sample => sample.t >= trendEnd - TREND_WINDOW_MS)
       const stale = state.error || data.stale === true
       const cpu = data.cpu ?? {}
       const memory = data.memory ?? {}
@@ -324,41 +628,135 @@ window.__ModuleLoader__.load({
       const supportedNetwork = network.supported === true
       const networkError = network.error === true
       const hasNetworkReading = typeof network.downBps === 'number' || typeof network.upBps === 'number'
+      const hasGpuUsage = gpus.some(gpu => isFiniteNumber(gpu.percent))
+      const hasUnavailable = !isFiniteNumber(cpu.percent)
+        || !isFiniteNumber(memory.percent)
+        || disks.length === 0
+        || gpuLoading || !hasGpuUsage
+        || !supportedNetwork || networkError || !hasNetworkReading
+
+      const cpuPoints = seriesFor(trendHistory, sample => sample.cpu)
+      const memoryPoints = seriesFor(trendHistory, sample => sample.memory)
+      const networkTotalPoints = seriesFor(trendHistory, sample => sample.networkTotal)
+      const downPoints = seriesFor(trendHistory, sample => sample.down)
+      const upPoints = seriesFor(trendHistory, sample => sample.up)
+
+      const cpuStreak = sustainedFor(history, sample => sample.cpu, HIGH_CPU)
+      const memoryStreak = sustainedFor(history, sample => sample.memory, HIGH_MEMORY)
+      const gpuStreak = sustainedFor(history, sample => sample.gpuMax, HIGH_GPU)
+      const lastSample = history.length > 0 ? history[history.length - 1] : null
+      const lastGpuMax = lastSample === null ? null : lastSample.gpuMax
+      const historySpan = history.length > 1 ? history[history.length - 1].t - history[0].t : 0
+
+      let worstDisk = null
+      for (const disk of disks) {
+        if (isFiniteNumber(disk.percent) && (worstDisk === null || disk.percent > worstDisk.percent)) {
+          worstDisk = disk
+        }
+      }
+      const diskAlert = worstDisk !== null && worstDisk.percent >= HIGH_DISK
+
+      let summary
+      if (stale) {
+        summary = { tone: 'warn', text: t('stale') }
+      } else if (diskAlert) {
+        summary = {
+          tone: alertTone(worstDisk.percent, HIGH_DISK) || 'warn',
+          text: t('statusDiskLow', {
+            id: worstDisk.id || '—',
+            percent: formatPercent(worstDisk.percent),
+          }),
+        }
+      } else if (memoryStreak >= SUSTAINED_MS) {
+        summary = {
+          tone: alertTone(memory.percent, HIGH_MEMORY) || 'warn',
+          text: t('statusMemoryHigh', { duration: formatDuration(memoryStreak, t) }),
+        }
+      } else if (cpuStreak >= SUSTAINED_MS) {
+        summary = {
+          tone: alertTone(cpu.percent, HIGH_CPU) || 'warn',
+          text: t('statusCpuHigh', { duration: formatDuration(cpuStreak, t) }),
+        }
+      } else if (gpuStreak >= SUSTAINED_MS) {
+        summary = {
+          tone: alertTone(lastGpuMax, HIGH_GPU) || 'warn',
+          text: t('statusGpuHigh', { duration: formatDuration(gpuStreak, t) }),
+        }
+      } else if (historySpan < SUSTAINED_MS) {
+        summary = { tone: 'idle', text: t('statusWarmup') }
+      } else if (hasUnavailable) {
+        summary = { tone: 'idle', text: t('statusPartial') }
+      } else {
+        summary = { tone: 'ok', text: t('statusOk') }
+      }
 
       const cpuValue = formatPercent(cpu.percent)
       const cpuModel = cpu.model || t('cpuUnknown')
       const cpuCores = t('coresDetail', { cores: cpu.cores ?? 0 })
+      const cpuDetails = [cpuModel, cpuCores]
+      if (cpuPoints.length >= 2) {
+        const stats = meanAndPeak(cpuPoints)
+        cpuDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
+      } else if (isFiniteNumber(cpu.percent)) {
+        cpuDetails.push(t('trendCollecting'))
+      }
       const memoryValue = formatPercent(memory.percent)
       const memoryDetail = t('memoryDetail', {
         used: formatBytes(memory.usedBytes),
         total: formatBytes(memory.totalBytes),
       })
+      const memoryDetails = [memoryDetail]
+      if (memoryPoints.length >= 2) {
+        const stats = meanAndPeak(memoryPoints)
+        memoryDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
+      } else if (isFiniteNumber(memory.percent)) {
+        memoryDetails.push(t('trendCollecting'))
+      }
 
       const sections = []
 
+      sections.push(h('div', {
+        key: 'summary',
+        className: 'dsh-sysmon__summary dsh-sysmon__summary--' + summary.tone,
+      },
+      h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
+      h('span', { className: 'dsh-sysmon__summaryText', role: 'status' }, summary.text)))
+
       sections.push(h(Metric, {
         key: 'cpu',
+        metricKey: 'cpu',
         label: t('cpu'),
         value: cpuValue,
         percent: cpu.percent,
-        details: [cpuModel, cpuCores],
-        tone: usageTone(cpu.percent),
+        details: cpuDetails,
+        points: cpuPoints,
+        tone: alertTone(cpu.percent, HIGH_CPU),
+        open: isOpen('cpu'),
+        onToggle: () => toggleMetric('cpu'),
       }))
       sections.push(h(Metric, {
         key: 'memory',
+        metricKey: 'memory',
         label: t('memory'),
         value: memoryValue,
         percent: memory.percent,
-        details: [memoryDetail],
-        tone: usageTone(memory.percent),
+        details: memoryDetails,
+        points: memoryPoints,
+        tone: alertTone(memory.percent, HIGH_MEMORY),
+        open: isOpen('memory'),
+        onToggle: () => toggleMetric('memory'),
       }))
 
       if (disks.length === 0) {
         sections.push(h(Metric, {
           key: 'disk-empty',
+          metricKey: 'disk-empty',
           label: t('disk'),
           value: '—',
           details: [t('noDisk')],
+          points: [],
+          open: isOpen('disk-empty'),
+          onToggle: () => toggleMetric('disk-empty'),
         }))
       } else {
         disks.forEach((disk, index) => {
@@ -366,13 +764,28 @@ window.__ModuleLoader__.load({
             used: formatBytes(disk.usedBytes),
             total: formatBytes(disk.totalBytes),
           })
+          const diskPoints = seriesFor(trendHistory, sample => sample.disks?.[disk.id])
+          const diskDetails = disk.label ? [disk.label, diskDetail] : [diskDetail]
+          if (diskPoints.length >= 2) {
+            const stats = meanAndPeak(diskPoints)
+            diskDetails.push(t('trendStats', {
+              avg: formatPercent(stats.avg),
+              peak: formatPercent(stats.peak),
+            }))
+          } else if (isFiniteNumber(disk.percent)) {
+            diskDetails.push(t('trendCollecting'))
+          }
           sections.push(h(Metric, {
             key: `disk-${index}`,
+            metricKey: `disk-${index}`,
             label: t('diskNamed', { id: disk.id || '—' }),
             value: formatPercent(disk.percent),
             percent: disk.percent,
-            details: disk.label ? [disk.label, diskDetail] : [diskDetail],
-            tone: usageTone(disk.percent),
+            details: diskDetails,
+            points: diskPoints,
+            tone: alertTone(disk.percent, HIGH_DISK),
+            open: isOpen(`disk-${index}`),
+            onToggle: () => toggleMetric(`disk-${index}`),
           }))
         })
       }
@@ -380,9 +793,13 @@ window.__ModuleLoader__.load({
       if (gpus.length === 0) {
         sections.push(h(Metric, {
           key: 'gpu-empty',
+          metricKey: 'gpu-empty',
           label: t('gpu'),
           value: '—',
           details: [gpuLoading ? t('gpuLoading') : t('noGpu')],
+          points: [],
+          open: isOpen('gpu-empty'),
+          onToggle: () => toggleMetric('gpu-empty'),
         }))
       } else {
         gpus.forEach((gpu, index) => {
@@ -406,13 +823,27 @@ window.__ModuleLoader__.load({
           }
           if (parts.length > 0) details.push(parts.join(' · '))
           if (gpuState.error === true) details.push(t('gpuReadFailed'))
+          const gpuPoints = seriesFor(trendHistory, sample => sample.gpus?.[index])
+          if (gpuPoints.length >= 2) {
+            const stats = meanAndPeak(gpuPoints)
+            details.push(t('trendStats', {
+              avg: formatPercent(stats.avg),
+              peak: formatPercent(stats.peak),
+            }))
+          } else if (isFiniteNumber(gpu.percent)) {
+            details.push(t('trendCollecting'))
+          }
           sections.push(h(Metric, {
             key: `gpu-${index}`,
+            metricKey: `gpu-${index}`,
             label: gpus.length > 1 ? t('gpuIndexed', { index: index + 1 }) : t('gpu'),
             value: formatPercent(gpu.percent),
             percent: gpu.percent,
             details,
-            tone: usageTone(gpu.percent),
+            points: gpuPoints,
+            tone: alertTone(gpu.percent, HIGH_GPU),
+            open: isOpen(`gpu-${index}`),
+            onToggle: () => toggleMetric(`gpu-${index}`),
           }))
         })
       }
@@ -435,20 +866,41 @@ window.__ModuleLoader__.load({
         networkValue = t('sampling')
         networkDetails = [t('networkSubtitle')]
       }
+      if (supportedNetwork && !networkError && hasNetworkReading) {
+        const downStats = downPoints.length >= 2 ? meanAndPeak(downPoints) : null
+        const upStats = upPoints.length >= 2 ? meanAndPeak(upPoints) : null
+        if (downStats !== null || upStats !== null) {
+          networkDetails.push(t('networkTrendAvg', {
+            down: downStats === null ? '—' : formatRate(downStats.avg),
+            up: upStats === null ? '—' : formatRate(upStats.avg),
+          }))
+          networkDetails.push(t('networkTrendPeak', {
+            down: downStats === null ? '—' : formatRate(downStats.peak),
+            up: upStats === null ? '—' : formatRate(upStats.peak),
+          }))
+        } else {
+          networkDetails.push(t('trendCollecting'))
+        }
+      }
       sections.push(h(Metric, {
         key: 'network',
+        metricKey: 'network',
         label: t('network'),
         value: networkValue,
         details: networkDetails,
+        points: networkTotalPoints,
+        open: isOpen('network'),
+        onToggle: () => toggleMetric('network'),
       }))
 
-      const footerText = stale ? t('stale') : t('refreshNote', { seconds: POLL_MS / 1000 })
-      sections.push(h('div', {
-        key: 'footer',
-        className: 'dsh-sysmon__footer' + (stale ? ' dsh-sysmon__footer--stale' : ''),
-      },
-      h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
-      h('span', stale ? { role: 'status' } : null, footerText)))
+      if (!stale) {
+        sections.push(h('div', {
+          key: 'footer',
+          className: 'dsh-sysmon__footer',
+        },
+        h('span', { className: 'dsh-sysmon__dot', 'aria-hidden': 'true' }),
+        h('span', null, t('refreshNote', { seconds: POLL_MS / 1000 }))))
+      }
 
       return h(React.Fragment, null,
         h('style', null, STYLE),
