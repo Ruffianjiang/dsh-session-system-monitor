@@ -1,5 +1,7 @@
 # Security
 
+[English](SECURITY.en.md) | **中文**
+
 ## 关于安全扫描中的 child_process 警告
 
 DSH.SO 的静态扫描器可能报告一条 Warning：

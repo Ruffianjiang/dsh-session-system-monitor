@@ -279,9 +279,11 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.8.1')
+  assert.equal(pkg.version, '1.8.2')
   assert.equal(pkg.private, undefined)
-  assert.equal(pkg.license, 'MIT')
+  assert.equal(pkg.license, 'SEE LICENSE IN LICENSE')
+  assert.ok(pkg.files.includes('README.en.md'))
+  assert.ok(pkg.files.includes('SECURITY.en.md'))
   assert.equal(pkg.author, 'Ruffianjiang')
   assert.equal(pkg.repository.url, 'git+https://github.com/Ruffianjiang/dsh-session-system-monitor.git')
   assert.equal(pkg.homepage, 'https://github.com/Ruffianjiang/dsh-session-system-monitor#readme')
@@ -290,7 +292,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -302,6 +304,22 @@ test('package metadata and referenced local assets are present', () => {
     assert.ok(meta.title.length > 0)
     assert.ok(meta.description.length > 40)
   }
+  const licenseText = readFileSync(path.join(root, 'LICENSE'), 'utf8')
+  assert.match(licenseText, /^MIT \+ NO CLAUDE License \(MITNC-1\.0\)\nSPDX-License-Identifier: LicenseRef-MITNC-1\.0/)
+  assert.match(licenseText, /Copyright \(c\) 2026 Ruffianjiang/)
+  assert.doesNotMatch(licenseText, /Copyright \(c\) 2026 The Shop/)
+  const zhReadme = readFileSync(path.join(root, 'README.md'), 'utf8')
+  const enReadme = readFileSync(path.join(root, 'README.en.md'), 'utf8')
+  const zhSecurity = readFileSync(path.join(root, 'SECURITY.md'), 'utf8')
+  const enSecurity = readFileSync(path.join(root, 'SECURITY.en.md'), 'utf8')
+  assert.match(zhReadme, /\[English\]\(README\.en\.md\)/)
+  assert.match(enReadme, /\[中文\]\(README\.md\)/)
+  assert.match(zhReadme, /\[英语 README\]|\[English README\]/)
+  assert.match(enReadme, /\[简体中文文档\]\(README\.md\)/)
+  assert.match(zhSecurity, /\[English\]\(SECURITY\.en\.md\)/)
+  assert.match(enSecurity, /\[中文\]\(SECURITY\.md\)/)
+  assert.match(zhReadme, /MITNC-1\.0/)
+  assert.match(enReadme, /MITNC-1\.0/)
 })
 
 test('monitor Config is volatile with sensible alert, sampling, visibility, and price defaults', () => {
@@ -1248,6 +1266,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     const dataNodes = harness.expand(dataTree)
     const dataView = harness.collect(dataNodes)
     const text = dataView.text.join(' ')
+    assert.doesNotMatch(text, /[\u3400-\u9fff]/, 'English UI should not contain CJK text')
     assert.match(text, /Watching trend…/)
     assert.match(text, /CPU/)
     assert.match(text, /25%/)
@@ -1274,6 +1293,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     const openedNodes = harness.expand(openedTree)
     const openedView = harness.collect(openedNodes)
     const openedText = openedView.text.join(' ')
+    assert.doesNotMatch(openedText, /[\u3400-\u9fff]/, 'Expanded English UI should not contain CJK text')
     assert.match(openedText, /Test CPU/)
     assert.match(openedText, /8 logical cores/)
     assert.match(openedText, /Per-core usage/)
@@ -1843,6 +1863,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(settingsText, /Electricity price/)
     assert.match(settingsText, /Disk latency \/ queue saturation/)
     assert.match(settingsText, /All alert rules are off by default/)
+    assert.doesNotMatch(settingsText, /[\u3400-\u9fff]/, 'English settings should not contain CJK text')
     const alertRuleChecks = collectNodes(settingsNodes, node => (
       node.type === 'input' && /^alert[A-Za-z]+Enabled$/.test(String(node.props['data-field'] ?? ''))
     ))

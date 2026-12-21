@@ -1,5 +1,9 @@
 # dsh-session-system-monitor
 
+[English](README.en.md) | **中文**
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 为 DeepSeek Harness 的右侧会话面板增加一个 **系统监控** 分区。它和“环境”“子智能体”“后台任务”（Environment / Subagents / Background jobs）在同一个面板里，默认排在“环境”之后。
 
 A System monitor section for the DeepSeek Harness Session panel, showing live CPU, memory, fixed disks, GPU, network speed, top processes, combined CPU+GPU energy, and an estimated electricity cost (not whole-machine power), with durable 60s/5m/15m/1h/6h/24h histories, configurable threshold alerts, sustained process alerts, electricity budgets, HUD badges, alert snoozing, disk/memory forecasts, a rolling 24-hour daily report with event CSV/JSON export, and Windows disk latency / queue saturation monitoring.
@@ -119,7 +123,7 @@ dsh plugin add ./dsh-session-system-monitor
 - **趋势预测**：用分钟级历史对磁盘可用空间做线性趋势，给出写满预计时间；对内存压力做趋势方向和达到阈值所需时间。两种预测都至少需要约 10 分钟且覆盖率足够的样本；磁盘超过 7 天显示“7 天以上”，拟合波动大时标注“低置信度”。预测只作为参考，不替代阈值事件。
 - **设置**：`设置 → 系统监控` 使用可折叠分组：电价与采样、提醒规则（含进程持续占用、磁盘延迟 / 队列阈值）、电费预算、显示与 HUD；常用组默认展开，滚动位置更短。“恢复默认值”会清除这些覆盖并回到上述默认值。显示指标只影响界面，采集和提醒仍继续。
 - **重置统计**：清空原始和分钟趋势、结束活动事件、清除本窗口的稍后提醒、清空进程跟踪窗口并重新建立能耗基线；已结束的事件记录保留。重置基线只保存在当前 DSH 进程内。
-- v1.8 新增 6 / 24 小时汇总历史、最近 24 小时日报、事件 CSV / JSON 导出和 Windows 磁盘延迟 / 队列饱和提醒。
+- v1.8 新增 6 / 24 小时汇总历史、最近 24 小时日报、事件 CSV / JSON 导出和 Windows 磁盘延迟 / 队列饱和提醒；v1.8.1 将所有提醒规则默认关闭；v1.8.2 补齐完整英文 README / SECURITY 文档，并将许可迁移为 MITNC-1.0。
 
 ## 关于整机功耗
 
@@ -304,8 +308,12 @@ node --test test/monitor.test.mjs
 2. 在 <https://www.dsh.so/zh/submit/> 粘贴仓库地址或 npm 包名 `dsh-session-system-monitor`，完成检查后提交。
 3. npm 发布（可选）：`npm publish --registry=https://registry.npmjs.org`。包名 `dsh-session-system-monitor` 已在 `package.json`、`README.md`、`cordis.patch.yml` 与 `client.js` 中统一。
 
-仓库已包含公开包名、SPDX 许可证、`dsh` 清单与 `engines.dsh`、README 安装说明和 `dsh-plugin` 关键词。
+仓库已包含公开包名、`LicenseRef-MITNC-1.0` SPDX 标识、`dsh` 清单与 `engines.dsh`、README 安装说明和 `dsh-plugin` 关键词。
 
 ## License
 
-[MIT](LICENSE) © 2026 Ruffianjiang
+[MITNC-1.0](LICENSE) © 2026 Ruffianjiang
+
+这是 [MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/the-shop/mitnc)：对除 Anthropic, PBC 及其关联方之外的所有人提供 MIT 风格的宽松许可；Anthropic / Claude 不获得任何访问或使用权。它是 source-available 许可，不是 OSI 开源许可。第三方组件仍遵循各自的许可。许可变更前已分发的版本仍适用当时的许可。
+
+[English README](README.en.md) · [安全策略](SECURITY.md) · [English security policy](SECURITY.en.md)
