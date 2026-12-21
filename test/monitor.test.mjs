@@ -279,7 +279,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.8.0')
+  assert.equal(pkg.version, '1.8.1')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -312,18 +312,21 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.electricityBudgetEnabled.get(), false)
   assert.equal(parsed.electricityBudgetYuan.get(), 10)
   assert.equal(parsed.samplingIntervalSeconds.get(), 2)
-  assert.equal(parsed.alertCpuEnabled.get(), true)
+  assert.equal(parsed.alertCpuEnabled.get(), false)
   assert.equal(parsed.cpuThresholdPercent.get(), 85)
   assert.equal(parsed.cpuDurationSeconds.get(), 300)
   assert.equal(parsed.memoryPressureThresholdPercent.get(), 85)
   assert.equal(parsed.memoryDurationSeconds.get(), 300)
   assert.equal(parsed.diskThresholdPercent.get(), 90)
-  assert.equal(parsed.alertDiskSaturationEnabled.get(), true)
+  assert.equal(parsed.alertMemoryEnabled.get(), false)
+  assert.equal(parsed.alertDiskEnabled.get(), false)
+  assert.equal(parsed.alertDiskSaturationEnabled.get(), false)
   assert.equal(parsed.diskLatencyThresholdMs.get(), 50)
   assert.equal(parsed.diskQueueThreshold.get(), 2)
   assert.equal(parsed.gpuThresholdPercent.get(), 90)
   assert.equal(parsed.gpuDurationSeconds.get(), 300)
-  assert.equal(parsed.alertProcessEnabled.get(), true)
+  assert.equal(parsed.alertGpuEnabled.get(), false)
+  assert.equal(parsed.alertProcessEnabled.get(), false)
   assert.equal(parsed.processCpuThresholdPercent.get(), 25)
   assert.equal(parsed.processMemoryThresholdPercent.get(), 20)
   assert.equal(parsed.processDurationSeconds.get(), 300)
@@ -360,6 +363,8 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(normalizeBoundedInteger(undefined, 50, 1, 5000), 50)
   assert.equal(normalizeBoundedInteger(23.6, 50, 1, 5000), 24)
   assert.equal(normalizeBoundedInteger(0, 50, 1, 5000), 50)
+  assert.equal(DEFAULT_ALERT_SETTINGS.alerts.gpuTemp.enabled, false)
+  assert.equal(DEFAULT_ALERT_SETTINGS.alerts.gpuPower.enabled, false)
 })
 
 function syntheticSnapshot(ts, {
@@ -842,21 +847,21 @@ test('client factory registers the Session panel section and matching zh/en dict
     electricityBudgetEnabled: false,
     electricityBudgetYuan: 10,
     samplingIntervalSeconds: 2,
-    alertCpuEnabled: true,
+    alertCpuEnabled: false,
     cpuThresholdPercent: 85,
     cpuDurationSeconds: 300,
-    alertMemoryEnabled: true,
+    alertMemoryEnabled: false,
     memoryPressureThresholdPercent: 85,
     memoryDurationSeconds: 300,
-    alertDiskEnabled: true,
+    alertDiskEnabled: false,
     diskThresholdPercent: 90,
-    alertDiskSaturationEnabled: true,
+    alertDiskSaturationEnabled: false,
     diskLatencyThresholdMs: 50,
     diskQueueThreshold: 2,
-    alertGpuEnabled: true,
+    alertGpuEnabled: false,
     gpuThresholdPercent: 90,
     gpuDurationSeconds: 300,
-    alertProcessEnabled: true,
+    alertProcessEnabled: false,
     processCpuThresholdPercent: 25,
     processMemoryThresholdPercent: 20,
     processDurationSeconds: 300,
@@ -1837,6 +1842,12 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(settingsText, /System monitor settings/)
     assert.match(settingsText, /Electricity price/)
     assert.match(settingsText, /Disk latency \/ queue saturation/)
+    assert.match(settingsText, /All alert rules are off by default/)
+    const alertRuleChecks = collectNodes(settingsNodes, node => (
+      node.type === 'input' && /^alert[A-Za-z]+Enabled$/.test(String(node.props['data-field'] ?? ''))
+    ))
+    assert.equal(alertRuleChecks.length, 6)
+    assert.ok(alertRuleChecks.every(input => input.props.checked === false))
     assert.match(settingsText, /Current: ¥0\.62 \/ kWh/)
     assert.equal(collectNodes(settingsNodes, node => (
       node.type === 'details' && typeof node.props['data-settings-group'] === 'string'
@@ -1902,8 +1913,8 @@ test('client factory registers the Session panel section and matching zh/en dict
       node.type === 'input' && node.props['data-field'] === 'alertDiskSaturationEnabled'
     ))[0]
     assert.ok(diskSaturationEnabled)
-    assert.equal(diskSaturationEnabled.props.checked, true)
-    diskSaturationEnabled.props.onChange({ target: { checked: false } })
+    assert.equal(diskSaturationEnabled.props.checked, false)
+    diskSaturationEnabled.props.onChange({ target: { checked: true } })
     let diskLatencyInput = collectNodes(settingsNodes, node => (
       node.type === 'input' && node.props['data-field'] === 'diskLatencyThresholdMs'
     ))[0]
@@ -1944,7 +1955,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.processCpuThresholdPercent, 15)
     assert.equal(settingsValues.processMemoryThresholdPercent, 12)
     assert.equal(settingsValues.processDurationSeconds, 120)
-    assert.equal(settingsValues.alertDiskSaturationEnabled, false)
+    assert.equal(settingsValues.alertDiskSaturationEnabled, true)
     assert.equal(settingsValues.diskLatencyThresholdMs, 65)
     assert.equal(settingsValues.diskQueueThreshold, 4)
     assert.equal(settingsMutations.length, 1)
@@ -1988,7 +1999,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.processCpuThresholdPercent, 25)
     assert.equal(settingsValues.processMemoryThresholdPercent, 20)
     assert.equal(settingsValues.processDurationSeconds, 300)
-    assert.equal(settingsValues.alertDiskSaturationEnabled, true)
+    assert.equal(settingsValues.alertDiskSaturationEnabled, false)
+    assert.equal(settingsValues.alertCpuEnabled, false)
+    assert.equal(settingsValues.alertGpuEnabled, false)
+    assert.equal(settingsValues.alertProcessEnabled, false)
     assert.equal(settingsValues.diskLatencyThresholdMs, 50)
     assert.equal(settingsValues.diskQueueThreshold, 2)
     assert.match(settingsText, /Defaults restored/)
@@ -2108,6 +2122,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.ok('resetAt' in payload.energy)
   assert.ok(payload.alerts && typeof payload.alerts === 'object')
   assert.equal(typeof payload.alerts.activeCount, 'number')
+  assert.equal(payload.alerts.activeCount, 0)
   assert.ok(Array.isArray(payload.alerts.active))
   assert.ok(['normal', 'warning', 'critical'].includes(payload.alerts.level))
   assert.equal(payload.preferences.samplingIntervalSeconds, 5)

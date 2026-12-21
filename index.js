@@ -96,7 +96,10 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.samplingIntervalSeconds)
     .volatile()
     .description('采样间隔（秒 / seconds）；默认 2'),
-  alertCpuEnabled: Schema.boolean().default(true).volatile().description('启用 CPU 持续高占用提醒'),
+  alertCpuEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.cpu.enabled)
+    .volatile()
+    .description('启用 CPU 持续高占用提醒；默认关闭'),
   cpuThresholdPercent: Schema.number()
     .min(1)
     .max(100)
@@ -111,7 +114,10 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.cpu.durationSeconds)
     .volatile()
     .description('CPU 达到阈值后需要持续的秒数；默认 300'),
-  alertMemoryEnabled: Schema.boolean().default(true).volatile().description('启用内存压力提醒'),
+  alertMemoryEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.memory.enabled)
+    .volatile()
+    .description('启用内存压力提醒；默认关闭'),
   memoryPressureThresholdPercent: Schema.number()
     .min(1)
     .max(100)
@@ -126,7 +132,10 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.memory.durationSeconds)
     .volatile()
     .description('内存达到阈值后需要持续的秒数；默认 300'),
-  alertDiskEnabled: Schema.boolean().default(true).volatile().description('启用磁盘空间提醒'),
+  alertDiskEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.disk.enabled)
+    .volatile()
+    .description('启用磁盘空间提醒；默认关闭'),
   diskThresholdPercent: Schema.number()
     .min(1)
     .max(100)
@@ -152,7 +161,10 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.diskSaturation.queueThreshold)
     .volatile()
     .description('磁盘队列长度阈值；默认 2'),
-  alertGpuEnabled: Schema.boolean().default(true).volatile().description('启用 GPU 持续高占用提醒'),
+  alertGpuEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.gpu.enabled)
+    .volatile()
+    .description('启用 GPU 持续高占用、温度与功耗保护提醒；默认关闭'),
   gpuThresholdPercent: Schema.number()
     .min(1)
     .max(100)
@@ -246,6 +258,7 @@ export async function apply(ctx, config = {}) {
 
   const readSettings = () => {
     const defaults = DEFAULT_ALERT_SETTINGS.alerts
+    const gpuEnabled = readBoolean(config, 'alertGpuEnabled', defaults.gpu.enabled)
     return {
       samplingIntervalSeconds: normalizeSamplingInterval(
         readSetting(config, 'samplingIntervalSeconds', DEFAULT_SAMPLING_INTERVAL_SECONDS),
@@ -296,7 +309,7 @@ export async function apply(ctx, config = {}) {
           ),
         },
         gpu: {
-          enabled: readBoolean(config, 'alertGpuEnabled', defaults.gpu.enabled),
+          enabled: gpuEnabled,
           thresholdPercent: normalizeAlertThreshold(
             readSetting(config, 'gpuThresholdPercent', defaults.gpu.thresholdPercent),
             defaults.gpu.thresholdPercent,
@@ -306,8 +319,8 @@ export async function apply(ctx, config = {}) {
             defaults.gpu.durationSeconds,
           ),
         },
-        gpuTemp: { enabled: true, thresholdPercent: defaults.gpuTemp.thresholdPercent },
-        gpuPower: { enabled: true, thresholdPercent: defaults.gpuPower.thresholdPercent },
+        gpuTemp: { enabled: gpuEnabled, thresholdPercent: defaults.gpuTemp.thresholdPercent },
+        gpuPower: { enabled: gpuEnabled, thresholdPercent: defaults.gpuPower.thresholdPercent },
         process: {
           enabled: readBoolean(config, 'alertProcessEnabled', defaults.process.enabled),
           cpuThresholdPercent: normalizeAlertThreshold(

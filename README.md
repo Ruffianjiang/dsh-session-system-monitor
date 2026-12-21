@@ -18,7 +18,7 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 - 默认每 2 秒自动刷新，带加载、不可用与数据过期提示；采样间隔可在设置中改为 1–60 秒
 - CPU / 内存 / 磁盘 / GPU / 网络每项带趋势 sparkline；展开后可切换 `60 秒 / 5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 24 小时`，并显示趋势平均值和峰值。6 小时按 5 分钟、24 小时按小时汇总，最多保留约 24 小时分钟样本
 - 能耗展开后有 4 条趋势：累计耗电、CPU+GPU 总功耗、CPU 实时功耗、GPU 实时功耗；都带平均值和峰值，并跟随所选时间范围
-- **阈值事件**：CPU 持续高占用、内存压力、GPU 持续高占用、磁盘空间、Windows 磁盘延迟 / 队列饱和、GPU 温度 / 功耗保护；事件记录开始、结束、持续时长、当前值与峰值，最近 7 天保存在本机
+- **阈值事件默认全部关闭**：CPU 持续高占用、内存压力、GPU 持续高占用、磁盘空间、Windows 磁盘延迟 / 队列饱和、GPU 温度 / 功耗保护和进程持续占用都要在设置中逐项勾选后才会生成提醒；默认不报告警、不显示 HUD。事件记录开始、结束、持续时长、当前值与峰值，最近 7 天保存在本机
 - **磁盘延迟 / 队列饱和**：Windows 下读取 LogicalDisk 的 `Avg. Disk sec/Read`、`Avg. Disk sec/Write` 与 `Current Disk Queue Length`；读写延迟最大值和队列长度同时达到阈值（默认 `50 ms` / `2`）时生成 `diskSaturation` 事件，可在设置中关闭或调整阈值
 - **长时间占用进程**：按 PID + 启动时间跟踪 Top 3 进程；同一进程持续留在 Top 3 且平均 CPU 或工作集占比超过阈值后生成进程事件。CPU / 内存阈值默认 `25% / 20%`，持续 `300 秒`，可在设置中修改
 - **原始历史恢复**：最近约 16 分钟原始样本会周期性写入本机存储；重启 DSH 后恢复 `60 秒 / 5 分钟 / 15 分钟` 曲线，并继续用于滚动告警预热（最多回退约 30 秒未落盘的样本）
@@ -81,7 +81,7 @@ dsh plugin add ./dsh-session-system-monitor
 6. 面板顶部的下拉框可切换趋势范围 `60 秒 / 5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 24 小时`；“事件记录”用于查看最近事件、最近 24 小时日报，以及导出事件 CSV / JSON、日报文本或复制日报摘要。
 7. 有活动提醒时，会话顶栏和侧栏底部会出现 `注意 N` / `风险 N` 徽标；点击徽标会在右侧打开“系统监控”标签。设置中可以分别关闭顶栏或侧栏 HUD。
 8. 在活动事件卡片上可点 **稍后提醒** 的 `15 分钟` 或 `1 小时`；静音期间 HUD 不计数，但活动事件仍留在面板里，可点 **恢复提醒**。静音状态保存在当前页面的本地存储中；重置统计会一并清除。
-9. 打开 DSH 的 **设置 → 系统监控**，可修改电价、采样间隔、提醒规则（含进程持续占用、磁盘延迟 / 队列阈值）、电费预算、HUD 开关和显示指标。设置页按可折叠分组显示，常用组默认展开；默认电价为 `0.50 元/kWh`，保存后约 2 秒内生效。
+9. 打开 DSH 的 **设置 → 系统监控**，可修改电价、采样间隔、提醒规则（含进程持续占用、磁盘延迟 / 队列阈值）、电费预算、HUD 开关和显示指标。**提醒规则默认全部不勾选**，需要时再逐项启用；设置页按可折叠分组显示，常用组默认展开；默认电价为 `0.50 元/kWh`，保存后约 2 秒内生效。
 
 系统监控的入口仍由每个会话的会话面板承载（DSH 的 `conversation.session.panel.section` 槽位是 session 作用域）。但在同一 DSH 窗口内，后台轮询、趋势历史和展开状态是共享的：切换会话不会重新累计。历史记录移到 Host 后，刷新页面也不会丢失最近的历史；只有“重置统计”会清空趋势。
 
@@ -105,12 +105,13 @@ dsh plugin add ./dsh-session-system-monitor
 
 ## 长期历史、提醒与设置
 
+- **提醒默认关闭**：首次使用或“恢复默认值”后，CPU、内存、磁盘空间、GPU / 温度 / 功耗、进程持续占用、磁盘延迟 / 队列饱和等提醒规则全部不勾选；不会生成提醒事件，也不会显示 HUD。到设置中逐项勾选后才启用；下方阈值均为启用后的默认值。
 - **历史在 Host 侧**：Host 保留最近约 16 分钟的原始采样，覆盖 `60 秒 / 5 分钟 / 15 分钟` 范围；每分钟保存一个采样点，最多保留约 24 小时。`1 小时` 直接返回分钟样本，`6 小时` 聚合为 5 分钟桶，`24 小时` 聚合为 1 小时桶。分钟历史与事件写入 DSH 本地存储域 `session_system_monitor`，原始采样环约每 30 秒写入 `raw/ring`。刷新页面或切换会话不会丢历史；重启 DSH 后会恢复分钟历史和最近约 15 分钟原始环（最多回退约 30 秒未落盘样本）。
-- **CPU / GPU 持续高占用**：对最近一段时间的平均值判断，默认 CPU 达到 `85%`、GPU 达到 `90%`，持续 `300 秒` 后触发。阈值和持续时间可在设置中修改（持续 30–900 秒，采样 1–60 秒）。
-- **内存压力**：取“可用内存不足比例”和“提交量 / 提交上限”中较高者，默认达到 `85%` 并持续 `300 秒` 后触发；不是只看已用内存百分比。
-- **磁盘空间**：每个固定盘分别判断，默认已用达到 `90%` 立即触发，不等待持续时间。达到阈值 + 5 个百分点（默认 `95%`）为风险级别。
+- **CPU / GPU 持续高占用**：启用后，对最近一段时间的平均值判断，默认 CPU 达到 `85%`、GPU 达到 `90%`，持续 `300 秒` 后触发。阈值和持续时间可在设置中修改（持续 30–900 秒，采样 1–60 秒）。
+- **内存压力**：启用后，取“可用内存不足比例”和“提交量 / 提交上限”中较高者，默认达到 `85%` 并持续 `300 秒` 后触发；不是只看已用内存百分比。
+- **磁盘空间**：启用后，每个固定盘分别判断，默认已用达到 `90%` 立即触发，不等待持续时间。达到阈值 + 5 个百分点（默认 `95%`）为风险级别。
 - **磁盘延迟 / 队列饱和**：Windows 下读取每块 `LogicalDisk` 的读写平均延迟和当前队列长度；读写延迟最大值 `≥ 50 ms` 且队列长度 `≥ 2` 时生成 `diskSaturation` 事件，需同时满足。可在设置中关闭该规则或修改两个阈值；非 Windows 或计数器不可用时显示“延迟 / 队列不可用”，不会猜测。
-- **GPU 保护**：GPU 温度 `≥ 85°C`、GPU 功耗达到上限的 `95%` 仍为固定安全提醒（`90°C` / `100%` 为风险级别）；它们也进入事件记录。
+- **GPU 保护**：由同一个 GPU 提醒开关控制。启用后，GPU 温度 `≥ 85°C`、GPU 功耗达到上限的 `95%` 为固定安全提醒（`90°C` / `100%` 为风险级别）；它们也进入事件记录。
 - **事件与日报**：每项条件只保留一个活动事件，并记录当前值、峰值、阈值、持续时间和结束时间。退出有滞后，避免在阈值附近反复开关；最近的已结束事件保留约 7 天。顶部的活动事件是 Host 判断结果，`事件记录` 列出最近事件，并可下载事件 CSV / JSON 与最近 24 小时滚动日报文本或复制摘要；日报统计样本覆盖、事件数量、告警累计 / 时段与主要指标峰值，不是自然日账单。
 - **事件证据**：事件开始时附带当前相关进程（名称、PID、CPU、内存）、磁盘可用 / 总容量或 GPU 名称，供事件卡片和事件记录查看；这些证据随事件写入本地存储。
 - **长时间占用进程**：Windows 的 Top 3 CPU / 内存样本按 `PID + 启动时间` 跟踪，进程必须连续留在相应 Top 3 列表，平均 CPU（占全部逻辑核心）或工作集（占物理内存）达到阈值且满足持续时间后才触发 `processCpu` / `processMemory` 事件。默认阈值为 CPU `25%` / 内存 `20%`，持续 `300 秒`；离开 Top 3 或低于退出阈值后事件结束，不会结束进程。
@@ -137,7 +138,7 @@ Windows 不提供墙插 / 电源（PSU）整机功耗的公共传感器接口；
 
 ### English quick start
 
-Open a session and find the **System monitor** section in the Session panel. The **HUD** badge appears in the conversation header and sidebar footer while alerts are active; click it to open System monitor in the right sidebar. Use the range selector for **60s / 5m / 15m / 1h / 6h / 24h** trends and **Events** for recent threshold history with evidence. Each active alert can be snoozed for **15 minutes or 1 hour**. Opening **Events** also loads a rolling 24-hour report, with buttons to download event CSV, event JSON, and a report text file. **Settings → System monitor** is split into collapsible groups for price & sampling, alert rules (including sustained process use and disk latency / queue thresholds), a cumulative electricity budget (80% warning, 100% critical), and display & HUD. The latest ~15 minutes of raw samples and about 24 hours of minute history are persisted and restored after a DSH restart. Disk fill ETA and memory pressure trends appear after about ten minutes of samples. To install after publishing, search for `dsh-session-system-monitor` under **Plugins → Discover**, or run `dsh plugin add dsh-session-system-monitor`.
+Open a session and find the **System monitor** section in the Session panel. The **HUD** badge appears in the conversation header and sidebar footer while alerts are active; click it to open System monitor in the right sidebar. Use the range selector for **60s / 5m / 15m / 1h / 6h / 24h** trends and **Events** for recent threshold history with evidence. **All alert rules are off by default**; enable only the rules you want in settings. Each active alert can be snoozed for **15 minutes or 1 hour**. Opening **Events** also loads a rolling 24-hour report, with buttons to download event CSV, event JSON, and a report text file. **Settings → System monitor** is split into collapsible groups for price & sampling, alert rules (including sustained process use and disk latency / queue thresholds), a cumulative electricity budget (80% warning, 100% critical), and display & HUD. The latest ~15 minutes of raw samples and about 24 hours of minute history are persisted and restored after a DSH restart. Disk fill ETA and memory pressure trends appear after about ten minutes of samples. To install after publishing, search for `dsh-session-system-monitor` under **Plugins → Discover**, or run `dsh plugin add dsh-session-system-monitor`.
 
 ## 数据来源
 
@@ -169,11 +170,11 @@ Open a session and find the **System monitor** section in the Session panel. The
 - HUD 默认只在活动提醒存在时显示；静音只隐藏 HUD 计数，不会改变面板顶部汇总或事件记录。HUD 不提供操作系统级通知或声音，点击后打开的是右侧栏的系统监控标签。静音保存在浏览器本地存储，不写入 Host 事件域；在另一个已打开的窗口里不会立即同步。
 - 磁盘写满 ETA 和内存趋势是线性外推，只在样本足够时出现，不是保证。样本不足显示“样本不足”，超过 7 天显示“7 天以上”，低拟合度会标注低置信度；内存趋势不叫“内存泄漏诊断”，也不默认触发告警。
 - 若任何指标或扩展细项（每核占用、内存缓存 / 提交、磁盘读写 / 延迟 / 队列、GPU 温度 / 功耗、网卡明细）尚无读数，状态行会显示“部分指标不可用”，相应展开项也会显示“暂不可用”，不会宣称全部正常。系统刚启动时这些 Windows 扩展字段可能在首条快照后几秒内补齐。
-- CPU、内存压力、GPU 高占用的默认为 85% / 85% / 90%，各持续 300 秒后触发；磁盘已用 ≥ 90% 立即触发。阈值与持续秒数可在设置中修改。达到阈值为注意，达到阈值 + 5 个百分点为风险。没有足够历史时不会为了凑告警而提前触发。
-- 磁盘延迟 / 队列饱和默认阈值为读写最大平均延迟 `50 ms` 且队列 `2`；两者同时满足才会开始事件，队列降到阈值以下或延迟持续低于退出阈值会结束。只在 Windows 且对应性能计数器有读数时判断；浏览器和设置中会显示不可用状态，不会用磁盘使用率代替延迟。
-- 进程持续占用默认阈值为 CPU 25% / 内存 20%，持续 300 秒；只在 Windows 的 Top 3 中判断，同一 `PID + 启动时间` 必须连续出现。进程离开 Top 3 或平均值低于退出阈值后会结束事件。`startedAt` 读取失败时只能用 PID 作为身份，可能无法识别极少数 PID 复用情况；不会结束进程。
+- 全部提醒规则默认关闭。启用 CPU / 内存压力 / GPU 后，默认阈值为 85% / 85% / 90%，各持续 300 秒后触发；启用磁盘空间后，已用 ≥ 90% 立即触发。阈值与持续秒数可在设置中修改。达到阈值为注意，达到阈值 + 5 个百分点为风险。没有足够历史时不会为了凑告警而提前触发。
+- 启用磁盘延迟 / 队列饱和后，默认阈值为读写最大平均延迟 `50 ms` 且队列 `2`；两者同时满足才会开始事件，队列降到阈值以下或延迟持续低于退出阈值会结束。只在 Windows 且对应性能计数器有读数时判断；浏览器和设置中会显示不可用状态，不会用磁盘使用率代替延迟。
+- 启用进程持续占用后，默认阈值为 CPU 25% / 内存 20%，持续 300 秒；只在 Windows 的 Top 3 中判断，同一 `PID + 启动时间` 必须连续出现。进程离开 Top 3 或平均值低于退出阈值后会结束事件。`startedAt` 读取失败时只能用 PID 作为身份，可能无法识别极少数 PID 复用情况；不会结束进程。
 - 电费预算默认关闭；开启后按当前累计电费的同一口径计算（自上次重置；未重置则自开机），不是自然月账单。达到 80% 为注意，100% 为风险，低于 75% 结束；电价或预算修改后当前预算事件会按新值重算。重置统计会重新开始这个累计口径。
-- GPU 温度 ≥ 85°C 时提示，≥ 90°C 时为风险；功耗达到功耗上限的 95% 时提示，≥ 100% 时为风险。这两项仍为固定保护阈值；没有实时 NVIDIA 读数的显卡不会显示这些提示。
+- 启用 GPU 提醒后，GPU 温度 ≥ 85°C 时提示，≥ 90°C 时为风险；功耗达到功耗上限的 95% 时提示，≥ 100% 时为风险。这两项由 GPU 开关一并控制；没有实时 NVIDIA 读数的显卡不会显示这些提示。
 - 趋势范围可选 `60 秒 / 5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 24 小时`。Host 原始采样保留约 16 分钟并约每 30 秒持久化，重启 DSH 后会恢复（最多回退 30 秒未落盘）；分钟级历史保留约 24 小时并持久化，`6 小时` / `24 小时` 分别用 5 分钟 / 1 小时汇总桶返回；已结束的事件记录保留约 7 天并持久化。Host 采样只实例化一份，页面轮询、历史和展开状态在同一 DSH 窗口内跨会话共享。展开状态、趋势数据和重置基线不写入 DSH profile 配置；电价、采样、阈值、进程、预算和显示设置写入插件配置。
 - 每块磁盘 / 每块 GPU 分别绘制趋势；网络趋势线使用上传 + 下载合计速率，展开后可看到上传与下载各自的均值 / 峰值。
 - Top 3 进程仅支持 Windows；CPU 百分比是单个进程占总逻辑核心容量的比例，不会把多核使用率相加成 100%。内存排行使用工作集（WorkingSet64），不是私有提交内存。
