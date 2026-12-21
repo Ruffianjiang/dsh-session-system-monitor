@@ -10,11 +10,13 @@ import {
 import { analyzeForecasts } from './lib/forecast.js'
 import { makeBudgetCondition } from './lib/budget.js'
 import { ProcessTracker } from './lib/process.js'
+import { buildDailyReport, REPORT_WINDOW_MS } from './lib/report.js'
 import { SystemMonitor } from './lib/monitor.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
 const RESET_ROUTE = '/system-monitor/reset'
 const HISTORY_ROUTE = '/system-monitor/history'
+const REPORT_ROUTE = '/system-monitor/report'
 const RAW_PERSIST_INTERVAL_MS = 30_000
 
 export const DEFAULT_ELECTRICITY_PRICE = 0.5
@@ -55,6 +57,12 @@ export function normalizeBudgetYuan(value) {
   const budget = Number(value)
   if (!Number.isFinite(budget) || budget < 0 || budget > 100_000) return DEFAULT_ELECTRICITY_BUDGET_YUAN
   return Math.round(budget * 100) / 100
+}
+
+export function normalizeBoundedInteger(value, fallback, min, max) {
+  const number = Number(value)
+  if (!Number.isFinite(number) || number < min || number > max) return fallback
+  return Math.round(number)
 }
 
 const visibleSetting = (field, label) => Schema.boolean()
@@ -126,6 +134,24 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.disk.thresholdPercent)
     .volatile()
     .description('磁盘已用空间阈值（%）；默认 90'),
+  alertDiskSaturationEnabled: Schema.boolean()
+    .default(DEFAULT_ALERT_SETTINGS.alerts.diskSaturation.enabled)
+    .volatile()
+    .description('启用磁盘延迟 / 队列饱和提醒'),
+  diskLatencyThresholdMs: Schema.number()
+    .min(1)
+    .max(5000)
+    .step(1)
+    .default(DEFAULT_ALERT_SETTINGS.alerts.diskSaturation.latencyThresholdMs)
+    .volatile()
+    .description('磁盘读写延迟阈值（毫秒）；默认 50'),
+  diskQueueThreshold: Schema.number()
+    .min(1)
+    .max(1000)
+    .step(1)
+    .default(DEFAULT_ALERT_SETTINGS.alerts.diskSaturation.queueThreshold)
+    .volatile()
+    .description('磁盘队列长度阈值；默认 2'),
   alertGpuEnabled: Schema.boolean().default(true).volatile().description('启用 GPU 持续高占用提醒'),
   gpuThresholdPercent: Schema.number()
     .min(1)
@@ -254,6 +280,21 @@ export async function apply(ctx, config = {}) {
             defaults.disk.thresholdPercent,
           ),
         },
+        diskSaturation: {
+          enabled: readBoolean(config, 'alertDiskSaturationEnabled', defaults.diskSaturation.enabled),
+          latencyThresholdMs: normalizeBoundedInteger(
+            readSetting(config, 'diskLatencyThresholdMs', defaults.diskSaturation.latencyThresholdMs),
+            defaults.diskSaturation.latencyThresholdMs,
+            1,
+            5000,
+          ),
+          queueThreshold: normalizeBoundedInteger(
+            readSetting(config, 'diskQueueThreshold', defaults.diskSaturation.queueThreshold),
+            defaults.diskSaturation.queueThreshold,
+            1,
+            1000,
+          ),
+        },
         gpu: {
           enabled: readBoolean(config, 'alertGpuEnabled', defaults.gpu.enabled),
           thresholdPercent: normalizeAlertThreshold(
@@ -322,6 +363,8 @@ export async function apply(ctx, config = {}) {
         gpu: settings.alerts.gpu.thresholdPercent,
         gpuTemp: settings.alerts.gpuTemp.thresholdPercent,
         gpuPower: settings.alerts.gpuPower.thresholdPercent,
+        diskLatencyMs: settings.alerts.diskSaturation.latencyThresholdMs,
+        diskQueue: settings.alerts.diskSaturation.queueThreshold,
       },
     }
   }
@@ -488,7 +531,7 @@ export async function apply(ctx, config = {}) {
       if (window === null) {
         sendJson(response, 400, {
           code: 'invalid-window',
-          message: 'window must be one of 60s, 5m, 15m, 1h',
+          message: 'window must be one of 60s, 5m, 15m, 1h, 6h, 24h',
         })
         return
       }
@@ -507,6 +550,36 @@ export async function apply(ctx, config = {}) {
       }
     },
   }), 'system-monitor: history route')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: REPORT_ROUTE,
+    auth: 'required',
+    handler: async (request, response, peer) => {
+      if (peer?.principal?.kind !== 'owner') {
+        sendJson(response, 403, { code: 'forbidden', message: 'Owner access required' })
+        return
+      }
+      if (request.method !== 'GET') {
+        response.setHeader('allow', 'GET')
+        sendJson(response, 405, { code: 'method-not-allowed', message: 'Use GET' })
+        return
+      }
+      try {
+        await monitor.waitForSnapshot()
+        const now = Date.now()
+        const events = alerts.recentEvents(5000)
+        const samples = history.minuteSamplesFor(REPORT_WINDOW_MS)
+        sendJson(response, 200, {
+          ...buildDailyReport({ now, samples, events }),
+          events,
+        })
+      } catch (error) {
+        console.warn('[system-monitor] report failed:', error)
+        sendJson(response, 500, { code: 'report-failed', message: 'Could not build the daily report' })
+      }
+    },
+  }), 'system-monitor: report route')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',

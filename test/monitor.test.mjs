@@ -13,6 +13,7 @@ import {
   parseProcNetRoute,
   parseNvidiaSmi,
   parseProcNetDev,
+  parseWindowsDiskIo,
   perCoreCpuUsage,
 } from '../lib/monitor.js'
 import {
@@ -22,6 +23,7 @@ import {
   normalizeBudgetYuan,
   normalizeAlertDuration,
   normalizeAlertThreshold,
+  normalizeBoundedInteger,
   normalizeElectricityPrice,
   normalizeSamplingInterval,
 } from '../index.js'
@@ -35,6 +37,7 @@ import {
 import { analyzeForecasts, MIN_FORECAST_SPAN_MS } from '../lib/forecast.js'
 import { makeBudgetCondition } from '../lib/budget.js'
 import { ProcessTracker } from '../lib/process.js'
+import { buildDailyReport, REPORT_WINDOW_MS } from '../lib/report.js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -226,6 +229,27 @@ test('nvidia-smi CSV parsing converts MiB and tolerates unavailable fields', () 
   assert.equal(parsed[1].memoryTotalBytes, 4096 * 1024 * 1024)
 })
 
+test('Windows disk parsing keeps read/write latency and queue length', () => {
+  const parsed = parseWindowsDiskIo([
+    { n: 'c:', r: 2048, w: 4096, rl: 1.25, wl: 2.5, q: 3 },
+    { n: 'D:', r: 0, w: 0, rl: null, wl: null, q: null },
+  ])
+  assert.deepEqual(parsed.get('C:'), {
+    readBps: 2048,
+    writeBps: 4096,
+    readLatencyMs: 1.25,
+    writeLatencyMs: 2.5,
+    queueLength: 3,
+  })
+  assert.deepEqual(parsed.get('D:'), {
+    readBps: 0,
+    writeBps: 0,
+    readLatencyMs: null,
+    writeLatencyMs: null,
+    queueLength: null,
+  })
+})
+
 test('Linux /proc/net/dev parsing skips loopback and sums rx/tx bytes', () => {
   const sample = [
     'Inter-|   Receive                                                |  Transmit',
@@ -255,7 +279,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.7.0')
+  assert.equal(pkg.version, '1.8.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'MIT')
   assert.equal(pkg.author, 'Ruffianjiang')
@@ -266,7 +290,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'README.md', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -294,6 +318,9 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.memoryPressureThresholdPercent.get(), 85)
   assert.equal(parsed.memoryDurationSeconds.get(), 300)
   assert.equal(parsed.diskThresholdPercent.get(), 90)
+  assert.equal(parsed.alertDiskSaturationEnabled.get(), true)
+  assert.equal(parsed.diskLatencyThresholdMs.get(), 50)
+  assert.equal(parsed.diskQueueThreshold.get(), 2)
   assert.equal(parsed.gpuThresholdPercent.get(), 90)
   assert.equal(parsed.gpuDurationSeconds.get(), 300)
   assert.equal(parsed.alertProcessEnabled.get(), true)
@@ -330,6 +357,9 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(normalizeAlertDuration(undefined, 300), 300)
   assert.equal(normalizeAlertDuration(5, 300), 300)
   assert.equal(normalizeAlertDuration(900, 300), 900)
+  assert.equal(normalizeBoundedInteger(undefined, 50, 1, 5000), 50)
+  assert.equal(normalizeBoundedInteger(23.6, 50, 1, 5000), 24)
+  assert.equal(normalizeBoundedInteger(0, 50, 1, 5000), 50)
 })
 
 function syntheticSnapshot(ts, {
@@ -427,6 +457,25 @@ test('MonitorHistory restores recent raw history and drops expired raw samples',
   assert.ok(restored.rawSamples().every(sample => sample.t >= latest - 16 * 60_000))
   assert.equal(restored.samplesFor('5m').length, history.samplesFor('5m').length)
   assert.equal(restored.latestSample().t, latest)
+})
+
+test('MonitorHistory aggregates 6h in five-minute buckets and 24h in hourly buckets', () => {
+  const base = 1_800_000_000_000
+  const history = new MonitorHistory()
+  for (let index = 0; index < 180; index += 1) {
+    history.add(syntheticSnapshot(base + index * 60_000, { cpu: index }))
+  }
+  const sixHours = history.samplesFor('6h')
+  assert.equal(sixHours.length, 36)
+  assert.equal(sixHours[0].t, base + 4 * 60_000)
+  assert.equal(sixHours[0].cpu, 2)
+  assert.equal(sixHours[35].t, base + 179 * 60_000)
+  const day = history.samplesFor('24h')
+  assert.equal(day.length, 3)
+  assert.equal(day[0].cpu, 29.5)
+  const oneHour = history.samplesFor('1h')
+  assert.equal(oneHour.length, 61)
+  assert.ok(sixHours.length < oneHour.length)
 })
 
 test('analyzeForecasts produces disk ETA and memory trend only after enough coverage', () => {
@@ -556,6 +605,61 @@ test('budget condition warns at 80%, escalates at 100%, and ends below 75%', () 
   assert.equal(makeBudgetCondition(atCost(9, 4), { enabled: false, budgetYuan: 10, priceYuanPerKwh: 1 }), null)
 })
 
+test('buildDailyReport summarizes rolling 24h samples and events', () => {
+  const now = 1_800_000_000_000
+  const sampleAt = (t, cpu, availableBytes, diskPercent, gpuPercent) => makeHistorySample(syntheticSnapshot(t, {
+    cpu,
+    availableBytes,
+    totalBytes: 1000,
+    disks: [{ id: 'C:', percent: diskPercent, freeBytes: 500 }],
+    gpus: [{ percent: gpuPercent, temperatureC: 50, powerW: 10, powerLimitW: 100 }],
+  }))
+  const samples = [
+    sampleAt(now - 23 * 3_600_000, 10, 500, 40, 20),
+    sampleAt(now - 3_600_000, 80, 100, 90, 60),
+    sampleAt(now - 1000, 30, 400, 50, 10),
+    sampleAt(now - REPORT_WINDOW_MS - 1000, 99, 100, 99, 99),
+  ]
+  const event = (id, ruleId, severity, startedAt, endedAt) => ({
+    id,
+    ruleId,
+    severity,
+    scope: 'system',
+    conditionKey: id,
+    startedAt,
+    lastSeenAt: endedAt ?? now - 500,
+    endedAt,
+    peak: 90,
+    lastValue: 90,
+    threshold: 85,
+    windowSeconds: 300,
+  })
+  const events = [
+    event('old', 'cpu', 'warning', now - REPORT_WINDOW_MS - 120_000, now - REPORT_WINDOW_MS - 60_000),
+    event('recent-cpu', 'cpu', 'critical', now - 3_600_000, now - 3_500_000),
+    event('active-process', 'processCpu', 'warning', now - 60_000, null),
+  ]
+  const report = buildDailyReport({ now, samples, events })
+  assert.equal(report.windowSeconds, REPORT_WINDOW_MS / 1000)
+  assert.equal(report.generatedAt, now)
+  assert.equal(report.sampleCount, 3)
+  assert.equal(report.firstSampleAt, now - 23 * 3_600_000)
+  assert.equal(report.lastSampleAt, now - 1000)
+  assert.equal(report.peaks.cpu.value, 80)
+  assert.equal(report.peaks.cpu.t, now - 3_600_000)
+  assert.equal(report.peaks.gpuMax.value, 60)
+  assert.equal(report.peaks.disks['C:'].value, 90)
+  assert.equal(report.eventSummary.total, 2)
+  assert.equal(report.eventSummary.critical, 1)
+  assert.equal(report.eventSummary.warning, 1)
+  assert.equal(report.eventSummary.active, 1)
+  assert.equal(report.eventSummary.durationMs, 160_000)
+  assert.equal(report.eventSummary.firstAt, now - 3_600_000)
+  assert.equal(report.eventSummary.lastAt, now)
+  assert.equal(report.eventSummary.byRule.cpu, 1)
+  assert.equal(report.eventSummary.byRule.processCpu, 1)
+})
+
 test('AlertEngine opens, escalates, and resolves sustained and immediate events', () => {
   const base = 1_800_000_000_000
   const settings = {
@@ -638,6 +742,42 @@ test('AlertEngine opens, escalates, and resolves sustained and immediate events'
   assert.equal(alerts.recentEvents().filter(event => event.id === activeBeforeReset[0].id)[0].endedAt, base + 95_000)
 })
 
+test('AlertEngine opens disk saturation only when latency and queue are both high', () => {
+  const base = 1_800_000_000_000
+  const settings = {
+    samplingIntervalSeconds: 10,
+    alerts: {
+      ...DEFAULT_ALERT_SETTINGS.alerts,
+      cpu: { ...DEFAULT_ALERT_SETTINGS.alerts.cpu, enabled: false },
+      memory: { ...DEFAULT_ALERT_SETTINGS.alerts.memory, enabled: false },
+      gpu: { ...DEFAULT_ALERT_SETTINGS.alerts.gpu, enabled: false },
+      disk: { ...DEFAULT_ALERT_SETTINGS.alerts.disk, enabled: false },
+      diskSaturation: { enabled: true, latencyThresholdMs: 50, queueThreshold: 2 },
+    },
+  }
+  const history = new MonitorHistory()
+  let nextId = 0
+  const alerts = new AlertEngine({
+    history,
+    getSettings: () => settings,
+    createId: () => `saturation_event_${++nextId}`,
+  })
+  const step = (offset, disk) => {
+    const snapshot = syntheticSnapshot(base + offset, { disks: [{ id: 'C:', percent: 40, ...disk }] })
+    history.add(snapshot)
+    alerts.evaluate(snapshot)
+  }
+
+  step(0, { readLatencyMs: 80, writeLatencyMs: 20, queueLength: 1 })
+  assert.equal(alerts.snapshot().activeCount, 0)
+  step(10_000, { readLatencyMs: 80, writeLatencyMs: 20, queueLength: 3 })
+  assert.equal(alerts.snapshot().active[0].ruleId, 'diskSaturation')
+  assert.equal(alerts.snapshot().active[0].evidence.queueLength, 3)
+  assert.equal(alerts.snapshot().active[0].evidence.readLatencyMs, 80)
+  step(20_000, { readLatencyMs: 80, writeLatencyMs: 20, queueLength: 1 })
+  assert.equal(alerts.snapshot().activeCount, 0)
+})
+
 test('AlertEngine rehydrates unfinished events as resolved after a Host restart', () => {
   const base = 1_800_000_000_000
   const settings = {
@@ -710,6 +850,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     memoryDurationSeconds: 300,
     alertDiskEnabled: true,
     diskThresholdPercent: 90,
+    alertDiskSaturationEnabled: true,
+    diskLatencyThresholdMs: 50,
+    diskQueueThreshold: 2,
     alertGpuEnabled: true,
     gpuThresholdPercent: 90,
     gpuDurationSeconds: 300,
@@ -891,6 +1034,9 @@ test('client factory registers the Session panel section and matching zh/en dict
       percent: 40,
       readBps: 2048,
       writeBps: 4096,
+      readLatencyMs: 12.5,
+      writeLatencyMs: 3,
+      queueLength: 1,
     }],
     gpu: {
       source: 'nvidia-smi',
@@ -1001,6 +1147,7 @@ test('client factory registers the Session panel section and matching zh/en dict
   let fetchCalls = []
   let resetCalls = []
   let historyCalls = []
+  let reportCalls = []
   let hostHistorySamples = []
   let hostHistoryEvents = []
   let snapshotTs = 0
@@ -1023,6 +1170,41 @@ test('client factory registers the Session panel section and matching zh/en dict
             window,
             samples: hostHistorySamples,
             events: hostHistoryEvents,
+          }
+        },
+      }
+    }
+    if (url === 'system-monitor/report') {
+      reportCalls.push({ url, options })
+      const events = Array.isArray(responseData.alerts?.active) ? responseData.alerts.active : []
+      const now = Date.now()
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            generatedAt: now,
+            windowSeconds: 86_400,
+            sampleCount: 4,
+            firstSampleAt: now - 2 * 3_600_000,
+            lastSampleAt: now,
+            eventSummary: {
+              total: events.length,
+              warning: events.filter(event => event.severity !== 'critical').length,
+              critical: events.filter(event => event.severity === 'critical').length,
+              active: events.filter(event => event.endedAt === null).length,
+              byRule: {},
+            },
+            peaks: {
+              cpu: { value: 80, t: now - 3_600_000 },
+              memoryPressure: { value: 71, t: now - 1_800_000 },
+              gpuMax: { value: 60, t: now - 1_800_000 },
+              gpuTemperatureC: { value: 75, t: now - 1_800_000 },
+              gpuPowerPercent: { value: 88, t: now - 1_800_000 },
+              networkTotal: { value: 1_048_576, t: now - 1_800_000 },
+              disks: { 'C:': { value: 61, t: now - 3_600_000 } },
+            },
+            events,
           }
         },
       }
@@ -1101,6 +1283,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /Memory pressure trend: \+2%\/h/)
     assert.match(openedText, /low confidence/)
     assert.match(openedText, /Read 2 KB\/s · write 4 KB\/s/)
+    assert.match(openedText, /Average latency: read 12\.5 ms · write 3 ms · queue 1/)
     assert.match(openedText, /Test GPU/)
     assert.match(openedText, /VRAM 25% · 2 GB \/ 8 GB · 42°C · 20 W/)
     assert.match(openedText, /All network interfaces combined/)
@@ -1428,6 +1611,34 @@ test('client factory registers the Session panel section and matching zh/en dict
           async json() { return { now: rangeBase, window, samples, events: rangeEvents } },
         }
       }
+      if (url === 'system-monitor/report') {
+        reportCalls.push({ url, options })
+        const now = Date.now()
+        return {
+          ok: true,
+          status: 200,
+          async json() {
+            return {
+              generatedAt: now,
+              windowSeconds: 86_400,
+              sampleCount: 4,
+              firstSampleAt: now - 2 * 3_600_000,
+              lastSampleAt: now,
+              eventSummary: {
+                total: 1, warning: 1, critical: 0, active: 0,
+                durationMs: 60_000, firstAt: now - 60_000, lastAt: now,
+                byRule: { disk: 1 },
+              },
+              peaks: {
+                cpu: { value: 80, t: now - 3_600_000 },
+                memoryPressure: { value: 71, t: now - 1_800_000 },
+                disks: { 'C:': { value: 61, t: now - 3_600_000 } },
+              },
+              events: rangeEvents,
+            }
+          },
+        }
+      }
       return { ok: true, status: 200, async json() { return { ...responseData, ts: Date.now() } } }
     }
     harness.render(Component, { t })
@@ -1447,7 +1658,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.ok(rangeSelect)
     assert.deepEqual(
       collectNodes(rangeSelect, node => node.type === 'option').map(option => option.props.value),
-      ['60s', '5m', '15m', '1h'],
+      ['60s', '5m', '15m', '1h', '6h', '24h'],
     )
     rangeSelect.props.onChange({ target: { value: '15m' } })
     await sleep(20)
@@ -1483,7 +1694,73 @@ test('client factory registers the Session panel section and matching zh/en dict
     rangeNodes = harness.expand(rangeTree)
     rangeText = harness.collect(rangeNodes).text.join(' ')
     assert.match(rangeText, /Recent events/)
+    assert.match(rangeText, /Last 24 hours report/)
+    assert.match(rangeText, /Samples 4 · covers 2h 0m 0s/)
+    assert.match(rangeText, /Events 1 · critical 0 · warning 1 · active 0/)
+    assert.match(rangeText, /Total alert time 1m 0s/)
+    assert.match(rangeText, /Alert span:/)
+    assert.match(rangeText, /CPU peak 80%/)
+    assert.match(rangeText, /Highest disk usage: C: 61%/)
     assert.match(rangeText, /Disk C: is filling up: 92% used \(threshold 90%\)/)
+    assert.ok(reportCalls.some(call => call.url === 'system-monitor/report'))
+    const exports = []
+    let exportedBlob = null
+    const originalDocument = globalThis.document
+    const originalCreateObjectURL = URL.createObjectURL
+    const originalRevokeObjectURL = URL.revokeObjectURL
+    URL.createObjectURL = blob => {
+      exportedBlob = blob
+      return 'blob:system-monitor-test'
+    }
+    URL.revokeObjectURL = () => {}
+    globalThis.document = {
+      body: { appendChild() {} },
+      createElement() {
+        return {
+          href: '',
+          download: '',
+          click() { exports.push(this.download) },
+          remove() {},
+        }
+      },
+    }
+    try {
+      const exportNode = action => collectNodes(rangeNodes, node => (
+        node.type === 'button' && node.props['data-action'] === action
+      ))[0]
+      exportNode('export-csv').props.onClick()
+      assert.match(exports.at(-1), /^system-monitor-events-\d{8}-\d{4}\.csv$/)
+      const csvText = await exportedBlob.text()
+      assert.match(csvText, /^id,ruleId,severity,scope,startedAt/)
+      assert.match(csvText, /resolved-disk-event,disk,warning,C:/)
+      assert.match(csvText, /Disk C: is filling up: 92% used/)
+      exportNode('export-json').props.onClick()
+      assert.ok(exports.at(-1).endsWith('.json'))
+      const jsonText = await exportedBlob.text()
+      assert.equal(JSON.parse(jsonText).events[0].id, 'resolved-disk-event')
+      exportNode('export-report').props.onClick()
+      assert.ok(exports.at(-1).endsWith('.txt'))
+      const reportText = await exportedBlob.text()
+      assert.match(reportText, /Last 24 hours report/)
+      assert.match(reportText, /CPU peak 80%/)
+      let copiedReport = ''
+      const previousClipboard = globalThis.navigator.clipboard
+      globalThis.navigator.clipboard = {
+        async writeText(text) { copiedReport = text },
+      }
+      try {
+        exportNode('copy-report').props.onClick()
+        await sleep(2)
+        assert.match(copiedReport, /Last 24 hours report/)
+        assert.match(copiedReport, /Total alert time 1m 0s/)
+      } finally {
+        globalThis.navigator.clipboard = previousClipboard
+      }
+    } finally {
+      globalThis.document = originalDocument
+      URL.createObjectURL = originalCreateObjectURL
+      URL.revokeObjectURL = originalRevokeObjectURL
+    }
     const expandedEventsButton = collectNodes(rangeNodes, node => (
       node.type === 'button' && node.props['data-action'] === 'toggle-events'
     ))[0]
@@ -1491,7 +1768,7 @@ test('client factory registers the Session panel section and matching zh/en dict
 
     responseData.alerts = {
       level: 'warning',
-      activeCount: 2,
+      activeCount: 3,
       active: [
         makeAlertEvent('processCpu', {
           id: 'process-cpu-event',
@@ -1519,6 +1796,23 @@ test('client factory registers the Session panel section and matching zh/en dict
           threshold: 10,
           windowSeconds: null,
         }),
+        makeAlertEvent('diskSaturation', {
+          id: 'disk-saturation-event',
+          scope: 'C:',
+          conditionKey: 'diskSaturation:C:',
+          severity: 'warning',
+          lastValue: 80,
+          peak: 95,
+          threshold: 50,
+          windowSeconds: null,
+          evidence: {
+            freeBytes: 60 * 1024 ** 3,
+            totalBytes: 100 * 1024 ** 3,
+            readLatencyMs: 80,
+            writeLatencyMs: 20,
+            queueLength: 3,
+          },
+        }),
       ],
     }
     restartClient()
@@ -1528,6 +1822,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(newAlertText, /Process Long App sustained CPU use: 22% \(threshold 10%\)/)
     assert.match(newAlertText, /Estimated electricity cost reached 90% of budget: ¥9\.00 \/ ¥10\.00/)
     assert.match(newAlertText, /Related process: Long App \(PID 4242\) · CPU 22%/)
+    assert.match(newAlertText, /Disk C: latency and queue are both high: 80 ms \(threshold 50 ms, queue 3\)/)
+    assert.match(newAlertText, /Read latency 80 ms · write latency 20 ms · queue 3/)
 
     harness.reset()
     const settingsProps = {
@@ -1540,6 +1836,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     let settingsText = harness.collect(settingsNodes).text.join(' ')
     assert.match(settingsText, /System monitor settings/)
     assert.match(settingsText, /Electricity price/)
+    assert.match(settingsText, /Disk latency \/ queue saturation/)
     assert.match(settingsText, /Current: ¥0\.62 \/ kWh/)
     assert.equal(collectNodes(settingsNodes, node => (
       node.type === 'details' && typeof node.props['data-settings-group'] === 'string'
@@ -1601,6 +1898,22 @@ test('client factory registers the Session panel section and matching zh/en dict
     ))[0]
     assert.ok(processDurationInput)
     processDurationInput.props.onChange({ target: { value: '120' } })
+    let diskSaturationEnabled = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'alertDiskSaturationEnabled'
+    ))[0]
+    assert.ok(diskSaturationEnabled)
+    assert.equal(diskSaturationEnabled.props.checked, true)
+    diskSaturationEnabled.props.onChange({ target: { checked: false } })
+    let diskLatencyInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'diskLatencyThresholdMs'
+    ))[0]
+    assert.ok(diskLatencyInput)
+    diskLatencyInput.props.onChange({ target: { value: '65' } })
+    let diskQueueInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'diskQueueThreshold'
+    ))[0]
+    assert.ok(diskQueueInput)
+    diskQueueInput.props.onChange({ target: { value: '4' } })
 
     settingsTree = harness.render(settingsRegistration.component, settingsProps)
     settingsNodes = harness.expand(settingsTree)
@@ -1631,6 +1944,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.processCpuThresholdPercent, 15)
     assert.equal(settingsValues.processMemoryThresholdPercent, 12)
     assert.equal(settingsValues.processDurationSeconds, 120)
+    assert.equal(settingsValues.alertDiskSaturationEnabled, false)
+    assert.equal(settingsValues.diskLatencyThresholdMs, 65)
+    assert.equal(settingsValues.diskQueueThreshold, 4)
     assert.equal(settingsMutations.length, 1)
     assert.match(settingsText, /Current: ¥0\.75 \/ kWh/)
     assert.match(settingsText, /Saved/)
@@ -1672,6 +1988,9 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.processCpuThresholdPercent, 25)
     assert.equal(settingsValues.processMemoryThresholdPercent, 20)
     assert.equal(settingsValues.processDurationSeconds, 300)
+    assert.equal(settingsValues.alertDiskSaturationEnabled, true)
+    assert.equal(settingsValues.diskLatencyThresholdMs, 50)
+    assert.equal(settingsValues.diskQueueThreshold, 2)
     assert.match(settingsText, /Defaults restored/)
   } finally {
     harness.cleanup()
@@ -1697,12 +2016,14 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
     showProcesses: false,
     hudSidebarEnabled: false,
   }))
-  assert.equal(host.routes.length, 3)
+  assert.equal(host.routes.length, 4)
   const route = host.routes.find(item => item.path === '/system-monitor/snapshot')
   const historyRoute = host.routes.find(item => item.path === '/system-monitor/history')
+  const reportRoute = host.routes.find(item => item.path === '/system-monitor/report')
   const resetRoute = host.routes.find(item => item.path === '/system-monitor/reset')
   assert.ok(route)
   assert.ok(historyRoute)
+  assert.ok(reportRoute)
   assert.ok(resetRoute)
   assert.equal(route.kind, 'exact')
   assert.equal(route.path, '/system-monitor/snapshot')
@@ -1710,6 +2031,9 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.equal(historyRoute.kind, 'exact')
   assert.equal(historyRoute.path, '/system-monitor/history')
   assert.equal(historyRoute.auth, 'required')
+  assert.equal(reportRoute.kind, 'exact')
+  assert.equal(reportRoute.path, '/system-monitor/report')
+  assert.equal(reportRoute.auth, 'required')
   assert.equal(resetRoute.kind, 'exact')
   assert.equal(resetRoute.path, '/system-monitor/reset')
   assert.equal(resetRoute.auth, 'required')
@@ -1751,6 +2075,9 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.ok(payload.disks[0].percent >= 0 && payload.disks[0].percent <= 100)
   assert.ok('readBps' in payload.disks[0])
   assert.ok('writeBps' in payload.disks[0])
+  assert.ok('readLatencyMs' in payload.disks[0])
+  assert.ok('writeLatencyMs' in payload.disks[0])
+  assert.ok('queueLength' in payload.disks[0])
   assert.equal(payload.network.supported, process.platform === 'win32' || process.platform === 'linux')
   assert.equal(payload.network.error, false)
   assert.ok(Array.isArray(payload.network.interfaces))
@@ -1790,6 +2117,8 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.equal(payload.preferences.thresholds.gpu, 88)
   assert.equal(payload.preferences.thresholds.gpuTemp, 85)
   assert.equal(payload.preferences.thresholds.gpuPower, 95)
+  assert.equal(payload.preferences.thresholds.diskLatencyMs, 50)
+  assert.equal(payload.preferences.thresholds.diskQueue, 2)
   assert.deepEqual(payload.preferences.hud, { topbar: true, sidebar: false })
   assert.deepEqual(payload.preferences.budget, { enabled: true, limitYuan: 123.45 })
   assert.ok(payload.predictions && typeof payload.predictions === 'object')
@@ -1848,6 +2177,43 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.ok(historyPayload.samples.every(sample => typeof sample.t === 'number'))
   assert.ok(Array.isArray(historyPayload.events))
 
+  for (const window of ['6h', '24h']) {
+    const allowedWindow = makeResponse()
+    await historyRoute.handler(
+      { method: 'GET', url: `/system-monitor/history?window=${window}` },
+      allowedWindow,
+      { principal: { kind: 'owner' } },
+    )
+    assert.equal(allowedWindow.statusCode, 200)
+    const windowPayload = JSON.parse(allowedWindow.body)
+    assert.equal(windowPayload.window, window)
+    assert.ok(Array.isArray(windowPayload.samples))
+    assert.ok(windowPayload.samples.length > 0)
+  }
+
+  const reportDenied = makeResponse()
+  await reportRoute.handler({ method: 'GET' }, reportDenied, { principal: { kind: 'guest' } })
+  assert.equal(reportDenied.statusCode, 403)
+  assert.equal(JSON.parse(reportDenied.body).code, 'forbidden')
+
+  const reportWrongMethod = makeResponse()
+  await reportRoute.handler({ method: 'POST' }, reportWrongMethod, { principal: { kind: 'owner' } })
+  assert.equal(reportWrongMethod.statusCode, 405)
+  assert.equal(reportWrongMethod.headers.allow, 'GET')
+
+  const reportAllowed = makeResponse()
+  await reportRoute.handler({ method: 'GET' }, reportAllowed, { principal: { kind: 'owner' } })
+  assert.equal(reportAllowed.statusCode, 200)
+  assert.equal(reportAllowed.headers['cache-control'], 'no-store')
+  assert.equal(reportAllowed.headers['content-type'], 'application/json; charset=utf-8')
+  const reportPayload = JSON.parse(reportAllowed.body)
+  assert.equal(typeof reportPayload.generatedAt, 'number')
+  assert.equal(reportPayload.windowSeconds, 86_400)
+  assert.equal(typeof reportPayload.sampleCount, 'number')
+  assert.equal(typeof reportPayload.eventSummary.total, 'number')
+  assert.ok(reportPayload.peaks && typeof reportPayload.peaks === 'object')
+  assert.ok(Array.isArray(reportPayload.events))
+
   const resetDenied = makeResponse()
   await resetRoute.handler(
     { method: 'POST', headers: { 'x-dsh-system-monitor': 'reset' } },
@@ -1889,6 +2255,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   host.dispose()
   assert.equal(route.disposed, true)
   assert.equal(historyRoute.disposed, true)
+  assert.equal(reportRoute.disposed, true)
   assert.equal(resetRoute.disposed, true)
 })
 
@@ -1968,6 +2335,9 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
     assert.equal(typeof latest.memory.commitLimitBytes, 'number')
     assert.ok(latest.disks.some(disk => typeof disk.readBps === 'number'))
     assert.ok(latest.disks.some(disk => typeof disk.writeBps === 'number'))
+    assert.ok(latest.disks.some(disk => typeof disk.readLatencyMs === 'number'))
+    assert.ok(latest.disks.some(disk => typeof disk.writeLatencyMs === 'number'))
+    assert.ok(latest.disks.some(disk => typeof disk.queueLength === 'number'))
     assert.equal(typeof latest.network.defaultInterface, 'string')
     assert.ok(latest.network.defaultInterface.length > 0)
     assert.equal(latest.processes.supported, true)
@@ -2033,6 +2403,9 @@ test('live monitor refreshes CPU and network readings', { timeout: 30_000 }, asy
       percent: disk.percent,
       readBps: disk.readBps,
       writeBps: disk.writeBps,
+      readLatencyMs: disk.readLatencyMs,
+      writeLatencyMs: disk.writeLatencyMs,
+      queueLength: disk.queueLength,
     })),
     gpu: latest.gpu,
     network: latest.network,

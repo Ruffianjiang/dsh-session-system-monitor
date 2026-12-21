@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const SNAPSHOT_ROUTE = 'system-monitor/snapshot'
     const RESET_ROUTE = 'system-monitor/reset'
     const HISTORY_ROUTE = 'system-monitor/history'
+    const REPORT_ROUTE = 'system-monitor/report'
     const SETTINGS_NAMESPACE = 'system-monitor'
     const SETTINGS_FIELD = 'electricityPriceYuanPerKwh'
     const DEFAULT_ELECTRICITY_PRICE = 0.5
@@ -21,6 +22,8 @@ window.__ModuleLoader__.load({
       { id: '5m', ms: 5 * 60_000, labelKey: 'range5m' },
       { id: '15m', ms: 15 * 60_000, labelKey: 'range15m' },
       { id: '1h', ms: 60 * 60_000, labelKey: 'range1h' },
+      { id: '6h', ms: 6 * 60 * 60_000, labelKey: 'range6h' },
+      { id: '24h', ms: 24 * 60 * 60_000, labelKey: 'range24h' },
     ]
     const DEFAULT_TREND_RANGE = '60s'
     const EVENT_HISTORY_LIMIT = 20
@@ -52,6 +55,9 @@ window.__ModuleLoader__.load({
       memoryDurationSeconds: 300,
       alertDiskEnabled: true,
       diskThresholdPercent: HIGH_DISK,
+      alertDiskSaturationEnabled: true,
+      diskLatencyThresholdMs: 50,
+      diskQueueThreshold: 2,
       alertGpuEnabled: true,
       gpuThresholdPercent: HIGH_GPU,
       gpuDurationSeconds: 300,
@@ -122,13 +128,36 @@ window.__ModuleLoader__.load({
       alertProcessCpu: '进程 {name} 持续占用 CPU：{value}（阈值 {threshold}）',
       alertProcessMemory: '进程 {name} 持续占用内存：{value}（阈值 {threshold}）',
       alertElectricityBudget: '估算电费达到预算的 {percent}%：{value} / 预算 {threshold}',
+      alertDiskSaturation: '磁盘 {scope} 延迟与队列同时偏高：{value}（阈值 {threshold}，队列 {queue}）',
+      alertEvidenceDiskLatency: '读延迟 {read} · 写延迟 {write} · 队列 {queue}',
       eventMetaActive: '峰值 {peak} · 已持续 {duration}',
       eventMetaEnded: '峰值 {peak} · 结束于 {time}',
+      dailyReportTitle: '最近 24 小时日报',
+      dailyReportLoading: '正在生成日报…',
+      dailyReportFailed: '日报暂时不可用',
+      dailyReportCoverage: '样本 {count} · 覆盖 {duration}',
+      dailyReportEventCounts: '事件 {total} · 风险 {critical} · 注意 {warning} · 活动 {active}',
+      dailyReportEventDuration: '告警累计 {duration}',
+      dailyReportEventSpan: '告警时段：{first} – {last}',
+      dailyReportPeakCpu: 'CPU 峰值 {value}（{time}）',
+      dailyReportPeakMemory: '内存压力峰值 {value}（{time}）',
+      dailyReportPeakGpu: 'GPU 峰值 {value}（{time}）',
+      dailyReportPeakGpuTemp: 'GPU 温度峰值 {value}（{time}）',
+      dailyReportPeakNetwork: '网络峰值 {value}（{time}）',
+      dailyReportPeakDisk: '磁盘最高占用：{value}',
+      dailyReportGenerated: '生成于 {time}',
+      exportCsv: '导出 CSV',
+      exportJson: '导出 JSON',
+      exportReport: '导出日报',
+      copyReport: '复制日报',
+      reportCopied: '已复制',
       trendRangeLabel: '趋势范围',
       range60s: '60 秒',
       range5m: '5 分钟',
       range15m: '15 分钟',
       range1h: '1 小时',
+      range6h: '6 小时',
+      range24h: '24 小时',
       historyLoading: '正在读取历史…',
       historyFailed: '历史暂不可用',
       eventsToggle: '事件记录',
@@ -148,6 +177,8 @@ window.__ModuleLoader__.load({
       memoryCommitted: '提交 {committed} / {limit}',
       diskFree: '剩余 {free}',
       diskIo: '读 {read} · 写 {write}',
+      diskLatencyLine: '平均延迟：读 {read} · 写 {write} · 队列 {queue}',
+      diskLatencyUnavailable: '延迟 / 队列不可用',
       networkDefaultSuffix: '（默认）',
       networkInterface: '{name} · ↑ {up} ↓ {down}',
       networkInterfacePending: '{name} · 采样中…',
@@ -245,6 +276,10 @@ window.__ModuleLoader__.load({
       settingsAlertDisk: '磁盘空间不足',
       settingsAlertGpu: 'GPU 持续高占用',
       settingsAlertProcess: '长时间占用进程',
+      settingsDiskSaturation: '磁盘延迟 / 队列饱和',
+      settingsDiskLatencyLabel: '延迟阈值（ms）',
+      settingsDiskQueueLabel: '队列阈值',
+      settingsDiskSaturationHint: '读写平均延迟与当前队列长度同时达到阈值时提醒；只在 Windows 的磁盘性能计数器可用时判断。',
       settingsProcessHint: '同一进程（PID + 启动时间）持续留在 Top 3 且平均值超过阈值时提醒。CPU 以全部逻辑核心为 100%；内存以物理内存为 100%。只在 Windows 上采集进程。',
       settingsProcessCpuLabel: 'CPU 阈值（%）',
       settingsProcessMemoryLabel: '内存阈值（%）',
@@ -322,13 +357,36 @@ window.__ModuleLoader__.load({
       alertProcessCpu: 'Process {name} sustained CPU use: {value} (threshold {threshold})',
       alertProcessMemory: 'Process {name} sustained memory use: {value} (threshold {threshold})',
       alertElectricityBudget: 'Estimated electricity cost reached {percent}% of budget: {value} / {threshold}',
+      alertDiskSaturation: 'Disk {scope} latency and queue are both high: {value} (threshold {threshold}, queue {queue})',
+      alertEvidenceDiskLatency: 'Read latency {read} · write latency {write} · queue {queue}',
       eventMetaActive: 'Peak {peak} · active for {duration}',
       eventMetaEnded: 'Peak {peak} · ended at {time}',
+      dailyReportTitle: 'Last 24 hours report',
+      dailyReportLoading: 'Building daily report…',
+      dailyReportFailed: 'Daily report unavailable',
+      dailyReportCoverage: 'Samples {count} · covers {duration}',
+      dailyReportEventCounts: 'Events {total} · critical {critical} · warning {warning} · active {active}',
+      dailyReportEventDuration: 'Total alert time {duration}',
+      dailyReportEventSpan: 'Alert span: {first} – {last}',
+      dailyReportPeakCpu: 'CPU peak {value} ({time})',
+      dailyReportPeakMemory: 'Memory pressure peak {value} ({time})',
+      dailyReportPeakGpu: 'GPU peak {value} ({time})',
+      dailyReportPeakGpuTemp: 'GPU temperature peak {value} ({time})',
+      dailyReportPeakNetwork: 'Network peak {value} ({time})',
+      dailyReportPeakDisk: 'Highest disk usage: {value}',
+      dailyReportGenerated: 'Generated at {time}',
+      exportCsv: 'Export CSV',
+      exportJson: 'Export JSON',
+      exportReport: 'Export report',
+      copyReport: 'Copy report',
+      reportCopied: 'Copied',
       trendRangeLabel: 'Trend range',
       range60s: '60s',
       range5m: '5m',
       range15m: '15m',
       range1h: '1h',
+      range6h: '6h',
+      range24h: '24h',
       historyLoading: 'Loading history…',
       historyFailed: 'History unavailable',
       eventsToggle: 'Events',
@@ -348,6 +406,8 @@ window.__ModuleLoader__.load({
       memoryCommitted: 'Committed {committed} / {limit}',
       diskFree: 'Free {free}',
       diskIo: 'Read {read} · write {write}',
+      diskLatencyLine: 'Average latency: read {read} · write {write} · queue {queue}',
+      diskLatencyUnavailable: 'Latency / queue unavailable',
       networkDefaultSuffix: ' (default)',
       networkInterface: '{name}: ↑ {up} ↓ {down}',
       networkInterfacePending: '{name}: sampling…',
@@ -445,6 +505,10 @@ window.__ModuleLoader__.load({
       settingsAlertDisk: 'Low disk space',
       settingsAlertGpu: 'Sustained GPU usage',
       settingsAlertProcess: 'Long-running process use',
+      settingsDiskSaturation: 'Disk latency / queue saturation',
+      settingsDiskLatencyLabel: 'Latency threshold (ms)',
+      settingsDiskQueueLabel: 'Queue threshold',
+      settingsDiskSaturationHint: 'Alerts when average read/write latency and current queue length are both at their thresholds. Only available from Windows disk performance counters.',
       settingsProcessHint: 'Alerts when the same process (PID + start time) stays in Top 3 and its average exceeds a threshold. CPU is relative to all logical cores; memory is relative to physical memory. Process sampling is Windows-only.',
       settingsProcessCpuLabel: 'CPU threshold (%)',
       settingsProcessMemoryLabel: 'Memory threshold (%)',
@@ -669,6 +733,63 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
   line-height: 16px;
+}
+.dsh-sysmon__eventsHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+.dsh-sysmon__reportActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+}
+.dsh-sysmon__exportButton {
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.dsh-sysmon__exportButton:hover {
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-sysmon__exportButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-sysmon__exportButton:disabled {
+  cursor: default;
+  opacity: .5;
+}
+.dsh-sysmon__report {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 5px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-sysmon__reportTitle {
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 17px;
+}
+.dsh-sysmon__reportLine {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }
 .dsh-sysmon__dot {
   flex: none;
@@ -1282,6 +1403,11 @@ window.__ModuleLoader__.load({
       return `${trimFixed(value, digits)} ${units[unit]}`
     }
 
+    function formatLatencyMs(value) {
+      if (!isFiniteNumber(value)) return '—'
+      return `${trimFixed(value, 1)} ms`
+    }
+
     function formatPercent(value) {
       if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
       return `${Math.round(value)}%`
@@ -1398,6 +1524,7 @@ window.__ModuleLoader__.load({
         return value => `${trimFixed(value, 1)}°C`
       }
       if (event.ruleId === 'electricityBudget') return formatYuan
+      if (event.ruleId === 'diskSaturation') return value => `${trimFixed(value, 1)} ms`
       return formatPercent
     }
 
@@ -1427,6 +1554,17 @@ window.__ModuleLoader__.load({
           : '—'
         return t('alertElectricityBudget', { percent, value, threshold })
       }
+      if (event.ruleId === 'diskSaturation') {
+        const queue = isFiniteNumber(event.evidence?.queueLength)
+          ? trimFixed(event.evidence.queueLength, 1)
+          : '—'
+        return t('alertDiskSaturation', {
+          scope: event.scope || '—',
+          value,
+          threshold,
+          queue,
+        })
+      }
       return event.ruleId
     }
 
@@ -1451,6 +1589,15 @@ window.__ModuleLoader__.load({
           pid: isFiniteNumber(evidence.processPid) ? evidence.processPid : '—',
           cpu: formatProcessCpu(evidence.processCpuPercent),
           memory: formatBytes(evidence.processMemoryBytes),
+        })
+      }
+      if (isFiniteNumber(evidence.readLatencyMs) || isFiniteNumber(evidence.writeLatencyMs)
+        || isFiniteNumber(evidence.queueLength)) {
+        const ms = value => isFiniteNumber(value) ? `${trimFixed(value, 1)} ms` : '—'
+        return t('alertEvidenceDiskLatency', {
+          read: ms(evidence.readLatencyMs),
+          write: ms(evidence.writeLatencyMs),
+          queue: isFiniteNumber(evidence.queueLength) ? trimFixed(evidence.queueLength, 1) : '—',
         })
       }
       if (isFiniteNumber(evidence.freeBytes)) {
@@ -1564,6 +1711,136 @@ window.__ModuleLoader__.load({
         })}`
       }
       return text + forecastConfidenceSuffix(forecast, t)
+    }
+
+    function dailyReportLines(report, t) {
+      if (!report || typeof report !== 'object') return []
+      const lines = [t('dailyReportGenerated', { time: formatResetTime(report.generatedAt) })]
+      const first = finiteNumberOrNull(report.firstSampleAt)
+      const last = finiteNumberOrNull(report.lastSampleAt)
+      const coveredMs = first !== null && last !== null && last >= first ? last - first : 0
+      lines.push(t('dailyReportCoverage', {
+        count: isFiniteNumber(report.sampleCount) ? report.sampleCount : 0,
+        duration: formatDuration(coveredMs, t),
+      }))
+      const summary = report.eventSummary ?? {}
+      lines.push(t('dailyReportEventCounts', {
+        total: isFiniteNumber(summary.total) ? summary.total : 0,
+        critical: isFiniteNumber(summary.critical) ? summary.critical : 0,
+        warning: isFiniteNumber(summary.warning) ? summary.warning : 0,
+        active: isFiniteNumber(summary.active) ? summary.active : 0,
+      }))
+      if (isFiniteNumber(summary.durationMs) && summary.durationMs > 0) {
+        lines.push(t('dailyReportEventDuration', {
+          duration: formatDuration(summary.durationMs, t),
+        }))
+      }
+      if (isFiniteNumber(summary.firstAt) && isFiniteNumber(summary.lastAt)) {
+        lines.push(t('dailyReportEventSpan', {
+          first: formatResetTime(summary.firstAt),
+          last: formatResetTime(summary.lastAt),
+        }))
+      }
+      const peaks = report.peaks ?? {}
+      const addPeak = (key, labelKey, format) => {
+        const peak = peaks[key]
+        if (peak && isFiniteNumber(peak.value)) {
+          lines.push(t(labelKey, {
+            value: format(peak.value),
+            time: formatResetTime(peak.t),
+          }))
+        }
+      }
+      addPeak('cpu', 'dailyReportPeakCpu', formatPercent)
+      addPeak('memoryPressure', 'dailyReportPeakMemory', formatPercent)
+      addPeak('gpuMax', 'dailyReportPeakGpu', formatPercent)
+      addPeak('gpuTemperatureC', 'dailyReportPeakGpuTemp', value => `${trimFixed(value, 1)}°C`)
+      addPeak('networkTotal', 'dailyReportPeakNetwork', formatRate)
+      const diskPeaks = Object.entries(peaks.disks ?? {})
+        .filter(([, peak]) => peak && isFiniteNumber(peak.value))
+        .sort((left, right) => right[1].value - left[1].value)
+        .slice(0, 3)
+      if (diskPeaks.length > 0) {
+        lines.push(t('dailyReportPeakDisk', {
+          value: diskPeaks.map(([id, peak]) => `${id} ${formatPercent(peak.value)}`).join(' · '),
+        }))
+      }
+      return lines
+    }
+
+    function dailyReportText(report, t) {
+      return [t('dailyReportTitle'), ...dailyReportLines(report, t)].join('\n')
+    }
+
+    function csvCell(value) {
+      const text = value === null || value === undefined ? '' : String(value)
+      return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
+    }
+
+    function eventCsv(events, t) {
+      const columns = [
+        'id', 'ruleId', 'severity', 'scope', 'startedAt', 'startedAtMs', 'endedAt', 'endedAtMs',
+        'durationSeconds', 'peak', 'lastValue', 'threshold', 'windowSeconds', 'message', 'evidence',
+      ]
+      const lines = [columns.join(',')]
+      for (const event of Array.isArray(events) ? events : []) {
+        const startedAt = isFiniteNumber(event.startedAt) ? new Date(event.startedAt).toISOString() : ''
+        const endedAt = isFiniteNumber(event.endedAt) ? new Date(event.endedAt).toISOString() : ''
+        const duration = isFiniteNumber(event.endedAt) && isFiniteNumber(event.startedAt)
+          ? Math.max(0, Math.round((event.endedAt - event.startedAt) / 100) / 10)
+          : ''
+        const row = [
+          event.id,
+          event.ruleId,
+          event.severity,
+          event.scope,
+          startedAt,
+          event.startedAt,
+          endedAt,
+          event.endedAt,
+          duration,
+          event.peak,
+          event.lastValue,
+          event.threshold,
+          event.windowSeconds,
+          alertEventText(event, t),
+          JSON.stringify(event.evidence ?? null),
+        ]
+        lines.push(row.map(csvCell).join(','))
+      }
+      return lines.join('\r\n')
+    }
+
+    function eventsJson(events) {
+      return JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        events: Array.isArray(events) ? events : [],
+      }, null, 2)
+    }
+
+    function fileTimeStamp(ms = Date.now()) {
+      const date = new Date(ms)
+      const pad = value => String(value).padStart(2, '0')
+      return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`
+    }
+
+    function downloadTextFile(filename, text, mime) {
+      try {
+        if (typeof document === 'undefined' || typeof URL === 'undefined'
+          || typeof URL.createObjectURL !== 'function') return false
+        const blob = new Blob([text], { type: mime })
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = filename
+        document.body?.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        return true
+      } catch {
+        return false
+      }
     }
 
     function sampleFromSnapshot(payload, t) {
@@ -1937,6 +2214,10 @@ window.__ModuleLoader__.load({
         historyLoading: false,
         historyError: false,
         historyFetchedAt: 0,
+        report: null,
+        reportLoading: false,
+        reportError: false,
+        reportFetchedAt: 0,
         snoozes: readStoredSnoozes(),
       }
       const listeners = new Set()
@@ -1948,6 +2229,8 @@ window.__ModuleLoader__.load({
       let resetController = null
       let historyController = null
       let historyRequestId = 0
+      let reportController = null
+      let reportRequestId = 0
 
       function update(updater) {
         const next = typeof updater === 'function' ? updater(state) : updater
@@ -1979,7 +2262,10 @@ window.__ModuleLoader__.load({
       function toggleEvents() {
         const open = !state.eventsOpen
         update(previous => ({ ...previous, eventsOpen: open }))
-        if (open) void fetchHistory(state.trendRange)
+        if (open) {
+          void fetchHistory(state.trendRange)
+          void fetchReport()
+        }
       }
 
       function snoozeAlert(conditionKey, durationMs) {
@@ -2048,6 +2334,45 @@ window.__ModuleLoader__.load({
         }
       }
 
+      async function fetchReport() {
+        if (stopped) return false
+        reportController?.abort()
+        const controller = new AbortController()
+        reportController = controller
+        const requestId = ++reportRequestId
+        const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+        update(previous => ({ ...previous, reportLoading: true, reportError: false }))
+        try {
+          const response = await fetch(REPORT_ROUTE, {
+            headers: { accept: 'application/json' },
+            cache: 'no-store',
+            signal: controller.signal,
+          })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const payload = await response.json()
+          if (!payload || typeof payload.generatedAt !== 'number' || !Array.isArray(payload.events)) {
+            throw new Error('Invalid report')
+          }
+          if (stopped || requestId !== reportRequestId) return false
+          update(previous => ({
+            ...previous,
+            report: payload,
+            reportLoading: false,
+            reportError: false,
+            reportFetchedAt: Date.now(),
+          }))
+          return true
+        } catch {
+          if (!stopped && requestId === reportRequestId) {
+            update(previous => ({ ...previous, reportLoading: false, reportError: true }))
+          }
+          return false
+        } finally {
+          clearTimeout(abortTimer)
+          if (reportController === controller) reportController = null
+        }
+      }
+
       async function resetStatistics() {
         if (resetting || stopped) return false
         resetting = true
@@ -2092,11 +2417,18 @@ window.__ModuleLoader__.load({
               historyLoading: false,
               historyError: false,
               historyFetchedAt: 0,
+              report: null,
+              reportLoading: false,
+              reportError: false,
+              reportFetchedAt: 0,
               data,
               snoozes: {},
             }
           })
-          if (!stopped) void fetchHistory(state.trendRange)
+          if (!stopped) {
+            void fetchHistory(state.trendRange)
+            if (state.eventsOpen) void fetchReport()
+          }
           return true
         } catch {
           resetting = false
@@ -2174,6 +2506,8 @@ window.__ModuleLoader__.load({
         resetController = null
         historyController?.abort()
         historyController = null
+        reportController?.abort()
+        reportController = null
       }
 
       return {
@@ -2185,6 +2519,7 @@ window.__ModuleLoader__.load({
         snoozeAlert,
         clearSnooze,
         resetStatistics,
+        fetchReport,
         stop,
       }
     }
@@ -2200,6 +2535,7 @@ window.__ModuleLoader__.load({
 
     function SystemMonitorPanel({ t, snapshotStore }) {
       const state = useSystemSnapshot(snapshotStore)
+      const [reportCopied, setReportCopied] = React.useState(false)
       const expanded = state.expanded ?? {}
       const toggleMetric = key => snapshotStore.toggleExpanded(key)
       const isOpen = key => expanded[key] === true
@@ -2470,8 +2806,86 @@ window.__ModuleLoader__.load({
 
       if (state.eventsOpen === true) {
         const eventItems = Array.isArray(state.events) ? state.events.slice(0, EVENT_HISTORY_LIMIT) : []
+        const report = state.report
+        const reportEvents = Array.isArray(report?.events) ? report.events : []
+        const reportStamp = fileTimeStamp(report?.generatedAt ?? Date.now())
+        const reportLines = dailyReportLines(report, t)
         sections.push(h('div', { key: 'events-history', className: 'dsh-sysmon__events' },
-          h('div', { className: 'dsh-sysmon__eventsTitle' }, t('eventsHistoryTitle')),
+          h('div', { className: 'dsh-sysmon__eventsHead' },
+            h('span', { className: 'dsh-sysmon__eventsTitle' }, t('eventsHistoryTitle')),
+            h('div', { className: 'dsh-sysmon__reportActions' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__exportButton',
+                'data-action': 'export-csv',
+                disabled: state.reportLoading || report === null || reportEvents.length === 0,
+                onClick: () => {
+                  if (report !== null) {
+                    downloadTextFile(
+                      `system-monitor-events-${reportStamp}.csv`,
+                      `\ufeff${eventCsv(reportEvents, t)}`,
+                      'text/csv;charset=utf-8',
+                    )
+                  }
+                },
+              }, t('exportCsv')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__exportButton',
+                'data-action': 'export-json',
+                disabled: state.reportLoading || report === null || reportEvents.length === 0,
+                onClick: () => {
+                  if (report !== null) {
+                    downloadTextFile(
+                      `system-monitor-events-${reportStamp}.json`,
+                      eventsJson(reportEvents),
+                      'application/json;charset=utf-8',
+                    )
+                  }
+                },
+              }, t('exportJson')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__exportButton',
+                'data-action': 'export-report',
+                disabled: state.reportLoading || report === null,
+                onClick: () => {
+                  if (report !== null) {
+                    downloadTextFile(
+                      `system-monitor-report-${reportStamp}.txt`,
+                      dailyReportText(report, t),
+                      'text/plain;charset=utf-8',
+                    )
+                  }
+                },
+              }, t('exportReport')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-sysmon__exportButton',
+                'data-action': 'copy-report',
+                disabled: state.reportLoading || report === null,
+                onClick: () => {
+                  const clipboard = globalThis.navigator?.clipboard
+                  if (report === null || !clipboard || typeof clipboard.writeText !== 'function') return
+                  void clipboard.writeText(dailyReportText(report, t)).then(() => {
+                    setReportCopied(true)
+                    setTimeout(() => setReportCopied(false), 1500)
+                  }).catch(() => {})
+                },
+              }, t(reportCopied ? 'reportCopied' : 'copyReport')))),
+          h('div', {
+            className: 'dsh-sysmon__report',
+            'data-report-state': state.reportError ? 'error' : report === null ? 'loading' : 'ready',
+          },
+          report === null
+            ? h('div', { className: 'dsh-sysmon__eventsEmpty' },
+              t(state.reportError ? 'dailyReportFailed' : 'dailyReportLoading'))
+            : h(React.Fragment, null,
+              h('div', { className: 'dsh-sysmon__reportTitle' }, t('dailyReportTitle')),
+              reportLines.map((line, index) => h('div', {
+                key: `report-line-${index}`,
+                className: 'dsh-sysmon__reportLine',
+              }, line)))),
           eventItems.length === 0
             ? h('div', { className: 'dsh-sysmon__eventsEmpty' },
               t(state.historyError ? 'historyFailed' : state.historyLoading ? 'historyLoading' : 'eventsEmpty'))
@@ -2539,6 +2953,16 @@ window.__ModuleLoader__.load({
             }))
           } else {
             diskDetails.push(t('diskIoUnavailable'))
+          }
+          if (isFiniteNumber(disk.readLatencyMs) || isFiniteNumber(disk.writeLatencyMs)
+            || isFiniteNumber(disk.queueLength)) {
+            diskDetails.push(t('diskLatencyLine', {
+              read: formatLatencyMs(disk.readLatencyMs),
+              write: formatLatencyMs(disk.writeLatencyMs),
+              queue: isFiniteNumber(disk.queueLength) ? trimFixed(disk.queueLength, 1) : '—',
+            }))
+          } else {
+            diskDetails.push(t('diskLatencyUnavailable'))
           }
           if (diskPoints.length >= 2) {
             const stats = meanAndPeak(diskPoints)
@@ -2922,6 +3346,9 @@ window.__ModuleLoader__.load({
         memoryDurationSeconds: text('memoryDurationSeconds'),
         alertDiskEnabled: bool('alertDiskEnabled'),
         diskThresholdPercent: text('diskThresholdPercent'),
+        alertDiskSaturationEnabled: bool('alertDiskSaturationEnabled'),
+        diskLatencyThresholdMs: text('diskLatencyThresholdMs'),
+        diskQueueThreshold: text('diskQueueThreshold'),
         alertGpuEnabled: bool('alertGpuEnabled'),
         gpuThresholdPercent: text('gpuThresholdPercent'),
         gpuDurationSeconds: text('gpuDurationSeconds'),
@@ -2949,6 +3376,8 @@ window.__ModuleLoader__.load({
       const memoryThreshold = parseBoundedNumber(draft.memoryPressureThresholdPercent, 1, 100, 1)
       const memoryDuration = parseBoundedNumber(draft.memoryDurationSeconds, 30, 900)
       const diskThreshold = parseBoundedNumber(draft.diskThresholdPercent, 1, 100, 1)
+      const diskLatencyThreshold = parseBoundedNumber(draft.diskLatencyThresholdMs, 1, 5000)
+      const diskQueueThreshold = parseBoundedNumber(draft.diskQueueThreshold, 1, 1000)
       const gpuThreshold = parseBoundedNumber(draft.gpuThresholdPercent, 1, 100, 1)
       const gpuDuration = parseBoundedNumber(draft.gpuDurationSeconds, 30, 900)
       const processCpuThreshold = parseBoundedNumber(draft.processCpuThresholdPercent, 1, 100, 1)
@@ -2957,6 +3386,7 @@ window.__ModuleLoader__.load({
       const budget = parseBoundedNumber(draft.electricityBudgetYuan, 0, 100000, 2)
       if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
         || memoryThreshold === null || memoryDuration === null || diskThreshold === null
+        || diskLatencyThreshold === null || diskQueueThreshold === null
         || gpuThreshold === null || gpuDuration === null
         || processCpuThreshold === null || processMemoryThreshold === null
         || processDuration === null || budget === null) return null
@@ -2973,6 +3403,9 @@ window.__ModuleLoader__.load({
         memoryDurationSeconds: memoryDuration,
         alertDiskEnabled: draft.alertDiskEnabled === true,
         diskThresholdPercent: diskThreshold,
+        alertDiskSaturationEnabled: draft.alertDiskSaturationEnabled === true,
+        diskLatencyThresholdMs: diskLatencyThreshold,
+        diskQueueThreshold,
         alertGpuEnabled: draft.alertGpuEnabled === true,
         gpuThresholdPercent: gpuThreshold,
         gpuDurationSeconds: gpuDuration,
@@ -3242,6 +3675,34 @@ window.__ModuleLoader__.load({
               durationField: 'gpuDurationSeconds',
             },
           ].map(alertRule),
+          h('div', { key: 'diskSaturation', className: 'dsh-sysmonSettings__rule' },
+            h('label', { className: 'dsh-sysmonSettings__check' },
+              h('input', {
+                type: 'checkbox',
+                'data-field': 'alertDiskSaturationEnabled',
+                checked: draft.alertDiskSaturationEnabled === true,
+                disabled: saving || !writable,
+                onChange: event => updateDraft('alertDiskSaturationEnabled', event.target.checked),
+              }),
+              h('span', { className: 'dsh-sysmonSettings__ruleName' }, t('settingsDiskSaturation'))),
+            h('div', { className: 'dsh-sysmonSettings__ruleFields' },
+              numberField(
+                'diskLatencyThresholdMs',
+                t('settingsDiskLatencyLabel'),
+                `${t('settingsDiskSaturation')} ${t('settingsDiskLatencyLabel')}`,
+                1,
+                5000,
+                1,
+              ),
+              numberField(
+                'diskQueueThreshold',
+                t('settingsDiskQueueLabel'),
+                `${t('settingsDiskSaturation')} ${t('settingsDiskQueueLabel')}`,
+                1,
+                1000,
+                1,
+              )),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsDiskSaturationHint'))),
           h('p', { key: 'processHint', className: 'dsh-sysmonSettings__hint' }, t('settingsProcessHint')),
           h('div', { key: 'process', className: 'dsh-sysmonSettings__rule' },
             h('label', { className: 'dsh-sysmonSettings__check' },
