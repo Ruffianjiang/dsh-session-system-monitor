@@ -270,6 +270,10 @@ export const Config = Schema.object({
   showEnergy: visibleSetting('showEnergy', '显示能耗与电费'),
   hudTopbarEnabled: visibleSetting('hudTopbarEnabled', '在会话顶栏显示系统监控 HUD 徽标'),
   hudSidebarEnabled: visibleSetting('hudSidebarEnabled', '在侧栏底部显示系统监控 HUD 徽标'),
+  hudActionsEnabled: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('在会话标题旁显示系统监控 HUD 徽标；默认关闭'),
   notifyEnabled: Schema.boolean()
     .default(false)
     .volatile()
@@ -457,6 +461,7 @@ export async function apply(ctx, config = {}) {
       hud: {
         topbar: readBoolean(config, 'hudTopbarEnabled', true),
         sidebar: readBoolean(config, 'hudSidebarEnabled', true),
+        actions: readBoolean(config, 'hudActionsEnabled', false),
       },
       notifications: {
         enabled: readBoolean(config, 'notifyEnabled', false),

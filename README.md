@@ -21,7 +21,7 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 - 能耗详情显示“本次监测开始时间 / 已持续时长”、估计的系统开机时间；CPU 能量自开机累计，GPU 能量自驱动加载累计（精确加载时间由驱动决定）
 - 默认每 2 秒自动刷新，带加载、不可用与数据过期提示；采样间隔可在设置中改为 1–60 秒
 - CPU / 内存 / 磁盘 / GPU / 网络每项带趋势 sparkline；展开后可切换 `60 秒 / 5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 24 小时`，并显示趋势平均值、最低值和峰值。6 小时按 5 分钟、24 小时按小时汇总，最多保留约 24 小时分钟样本
-- **指标 CSV 导出**：按当前趋势范围导出全部本地样本的原始数值 CSV（ISO 时间、CPU / 内存 / 内存压力、GPU、网络、CPU / GPU / 总功耗、能量、各盘使用率与可用空间、每 GPU 使用率列）；无样本时按钮禁用；不重新采样，也不上传
+- **界面语言**：中文、English、日本語；日本語は一部の未翻訳キーが英語にフォールバックします。按当前趋势范围导出全部本地样本的原始数值 CSV（ISO 时间、CPU / 内存 / 内存压力、GPU、网络、CPU / GPU / 总功耗、能量、各盘使用率与可用空间、每 GPU 使用率列）；无样本时按钮禁用；不重新采样，也不上传
 - **高风险能力评估**：v1.9 不实现进程级网络 / GPU 归因或 SMART 硬件健康；无特权的候选查询耗时过高、缺少真实每进程利用率或详细健康数据。见 [风险评估](RISK-ASSESSMENT.md)
 - 能耗展开后有 4 条趋势：累计耗电、CPU+GPU 总功耗、CPU 实时功耗、GPU 实时功耗；都带平均值和峰值，并跟随所选时间范围
 - **阈值事件默认全部关闭**：CPU 持续高占用、内存压力、GPU 持续高占用、磁盘空间、Windows 磁盘延迟 / 队列饱和、GPU 温度 / 功耗保护和进程持续占用都要在设置中逐项勾选后才会生成提醒；默认不报告警、不显示 HUD。事件记录开始、结束、持续时长、当前值与峰值，最近 7 天保存在本机
@@ -31,7 +31,7 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 - **原始历史恢复**：最近约 16 分钟原始样本会周期性写入本机存储；重启 DSH 后恢复 `60 秒 / 5 分钟 / 15 分钟` 曲线，并继续用于滚动告警预热（最多回退约 60 秒未落盘的样本）
 - **长时间历史**：分钟历史保留约 24 小时并持久化；`1 小时` 直接返回分钟样本，`6 小时` 聚合为 5 分钟桶，`24 小时` 聚合为 1 小时桶。重置统计会清空这些样本
 - **电费预算与账期**：默认按自然月账期（每月起始日可设 1–28，默认 1）累计本地电费；达到 `80%` 为注意、`100%` 为风险、低于 `75%` 后结束。可切换为“累计（自上次重置）”口径。账本基线保存在本地，跨 DSH 重启保留
-- **HUD 徽标**：会话顶栏和/或侧栏底部显示活动提醒的注意 / 风险数量；点击打开右侧“系统监控”标签。可在设置中分别开关，默认只在有活动提醒时出现
+- **HUD 徽标**：会话顶栏、会话标题旁操作区（默认关闭）和/或侧栏底部显示活动提醒的注意 / 风险数量；点击打开右侧“系统监控”标签。可在设置中分别开关，默认只在有活动提醒时出现
 - **桌面通知（默认关闭）**：在设置中启用并授予系统通知权限后，只为新出现的注意 / 风险事件发送桌面通知；同一页面会话内按事件和严重级别去重。点击通知会聚焦 DSH 并打开系统监控标签。免打扰时段按本地时间，支持跨夜（例如 22–7），起止小时相同时不生效；期间不发送新通知也不补发。页面刷新或插件重载后仍活动的事件可能再次通知。不新增后台采样；未授权或环境不支持时不发送
 - **提醒降噪**：每个活动事件可稍后提醒 `15 分钟 / 1 小时`，或恢复提醒；静音期间 HUD 隐藏，但活动事件和事件记录仍保留
 - **事件证据**：事件附带当时的主要进程（名称 / PID / CPU / 内存）、磁盘可用空间或 GPU 名称，并随事件历史保留
@@ -106,7 +106,7 @@ dsh plugin add ./dsh-session-system-monitor
 
 ## HUD 与提醒降噪
 
-- HUD 有两个可选位置：会话标题栏右侧和侧栏底部。`设置 → 系统监控 → HUD 徽标` 中可分别开关。两个位置只在有活动提醒时出现；侧栏收窄成图标栏时只显示圆点和数量。
+- HUD 有三个可选位置：会话顶栏工具区、会话标题旁操作区（默认关闭）和侧栏底部。`设置 → 系统监控 → HUD 徽标` 中可分别开关。各位置只在有活动提醒时出现；侧栏收窄成图标栏时只显示圆点和数量。
 - HUD 显示 `注意 N` / `风险 N`（混合时显示两者）。点击任一 HUD 徽标，会打开右侧栏里的 **系统监控** 标签；标签与面板中的分区共享同一份 Host 快照。
 - 活动事件卡片上的“稍后提醒”支持 15 分钟 / 1 小时，按具体条件静音（例如仅静音磁盘 C:）。静音只从 HUD 计数里排除；面板顶部的活动汇总和事件记录仍保留该事件，卡片会显示“已静音”和“恢复提醒”。
 - 静音截止时间保存在当前 origin 的浏览器 `localStorage`（`dsh.systemMonitor.snoozes.v1`）；同一窗口内所有会话和右侧监控标签共享。重置统计会清除本窗口的静音计时。HUD 开关和电价等设置则保存在 DSH 插件配置中。
@@ -241,7 +241,7 @@ Open a session and find the **System monitor** section in the Session panel. The
   },
   "preferences": {
     "samplingIntervalSeconds": 2,
-    "hud": { "topbar": true, "sidebar": true },
+    "hud": { "topbar": true, "sidebar": true, "actions": false },
     "budget": { "enabled": false, "limitYuan": 10, "monthly": true, "startDay": 1 },
     "visible": {
       "cpu": true, "memory": true, "disks": true, "gpu": true,
@@ -265,7 +265,7 @@ Open a session and find the **System monitor** section in the Session panel. The
 
 `predictions.disk` 按盘符返回 `state`（`collecting` / `stable` / `forecast`）、`freeBytes`、`slopeBytesPerHour`、`etaMs`、`beyondHorizon`、`confidence`（`high` / `medium` / `low`）、`sampleCount` 和 `spanMs`。`predictions.memory` 返回 `state`（`collecting` / `stable` / `rising` / `falling`）、`currentPressure`、`thresholdPercent`、`slopePercentPerHour`、`etaMs`、`confidence`、`sampleCount` 和 `spanMs`。预测由最近 1 小时分钟样本算出；样本不足时为 `collecting` 且 `etaMs` 为 `null`。
 
-`preferences` 是当前生效的采样、显示、HUD、预算和阈值配置。`hud.topbar` / `hud.sidebar` 分别对应 Config 的 `hudTopbarEnabled` / `hudSidebarEnabled`；`budget.enabled` / `budget.limitYuan` / `budget.monthly` / `budget.startDay` 对应 `electricityBudgetEnabled` / `electricityBudgetYuan` / `electricityBudgetMonthly` / `electricityBudgetStartDay`；`thresholds.diskLatencyMs` / `thresholds.diskQueue` 对应 `diskLatencyThresholdMs` / `diskQueueThreshold`。进程阈值通过配置表单保存，并驱动 Host 的 `processCpu` / `processMemory` / `diskSaturation` 事件。
+`preferences` 是当前生效的采样、显示、HUD、预算和阈值配置。`hud.topbar` / `hud.sidebar` / `hud.actions` 分别对应 Config 的 `hudTopbarEnabled` / `hudSidebarEnabled` / `hudActionsEnabled`；`budget.enabled` / `budget.limitYuan` / `budget.monthly` / `budget.startDay` 对应 `electricityBudgetEnabled` / `electricityBudgetYuan` / `electricityBudgetMonthly` / `electricityBudgetStartDay`；`thresholds.diskLatencyMs` / `thresholds.diskQueue` 对应 `diskLatencyThresholdMs` / `diskQueueThreshold`。进程阈值通过配置表单保存，并驱动 Host 的 `processCpu` / `processMemory` / `diskSaturation` 事件。
 
 `GET /system-monitor/history?window=60s|5m|15m|1h|6h|24h`（owner 认证）返回：
 

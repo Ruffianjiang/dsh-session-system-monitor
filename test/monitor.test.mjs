@@ -378,6 +378,7 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.showProcesses.get(), true)
   assert.equal(parsed.hudTopbarEnabled.get(), true)
   assert.equal(parsed.hudSidebarEnabled.get(), true)
+  assert.equal(parsed.hudActionsEnabled.get(), false)
   assert.equal(parsed.notifyEnabled.get(), false)
   assert.equal(parsed.notifyQuietEnabled.get(), false)
   assert.equal(parsed.notifyQuietStartHour.get(), 22)
@@ -975,6 +976,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     throw new Error(`Unexpected module request: ${name}`)
   })
   let dictionaries = null
+  const addedLanguages = []
   const registrations = new Map()
   const slotKeys = []
   const cleanups = []
@@ -1012,6 +1014,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     showEnergy: true,
     hudTopbarEnabled: true,
     hudSidebarEnabled: true,
+    hudActionsEnabled: false,
     notifyEnabled: false,
     notifyQuietEnabled: false,
     notifyQuietStartHour: 22,
@@ -1093,6 +1096,10 @@ test('client factory registers the Session panel section and matching zh/en dict
         dictionaries = values
         return () => {}
       },
+      addLanguage(input) {
+        addedLanguages.push(input)
+        return () => {}
+      },
       bind(namespace) {
         assert.equal(namespace, 'system-monitor')
         return translate(dictionaries.en)
@@ -1113,11 +1120,13 @@ test('client factory registers the Session panel section and matching zh/en dict
   let registration = registrations.get('conversation.session.panel.section')
   const settingsRegistration = registrations.get('settings.section')
   const headerHudRegistration = registrations.get('conversation.session.header.utilities')
+  const actionsHudRegistration = registrations.get('conversation.session.header.actions')
   const sidebarHudRegistration = registrations.get('sidebar.footer.action')
   const sidebarBodyRegistration = registrations.get('sidebar.right.pane.tab')
   assert.ok(registration)
   assert.ok(settingsRegistration)
   assert.ok(headerHudRegistration)
+  assert.ok(actionsHudRegistration)
   assert.ok(sidebarHudRegistration)
   assert.ok(sidebarBodyRegistration)
   assert.equal(sidebarTabs.length, 1)
@@ -1126,6 +1135,7 @@ test('client factory registers the Session panel section and matching zh/en dict
   assert.equal(sidebarTabs[0].title(), 'System monitor')
   assert.equal(sidebarBodyRegistration.metadata.key, 'dsh-session-system-monitor/monitor')
   assert.deepEqual(slotKeys.slice().sort(), [
+    'conversation.session.header.actions',
     'conversation.session.header.utilities',
     'conversation.session.panel.section',
     'settings.section',
@@ -1133,6 +1143,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     'sidebar.right.pane.tab',
   ])
   assert.deepEqual(configFormRequests, ['system-monitor'])
+  assert.deepEqual(addedLanguages, [{ id: 'ja', label: '日本語', fallback: 'en' }])
+  assert.equal(dictionaries.ja.title, 'システムモニター')
   assert.equal(settingsRegistration.metadata.id, 'system-monitor')
   assert.equal(settingsRegistration.metadata.order, 30)
   assert.equal(settingsRegistration.metadata.label(), 'System monitor')
@@ -1637,6 +1649,21 @@ test('client factory registers the Session panel section and matching zh/en dict
     sidebarHudButton.props.onClick()
     assert.equal(sidebarOpened.length, openedBeforeSidebarHudClick + 1)
     assert.equal(sidebarOpened.at(-1).kind, 'system-monitor-hud')
+
+    harness.reset()
+    const ActionsHud = registrations.get('conversation.session.header.actions').component
+    assert.equal(harness.render(ActionsHud, { t }), null)
+    responseData.preferences.hud.actions = true
+    harness.reset()
+    const actionsHudNodes = harness.expand(harness.render(ActionsHud, { t }))
+    const actionsHudButton = collectNodes(actionsHudNodes, node => (
+      node.type === 'button' && node.props['data-hud'] === 'actions'
+    ))[0]
+    assert.ok(actionsHudButton)
+    assert.match(harness.collect(actionsHudNodes).text.join(' '), /Critical: 1/)
+    actionsHudButton.props.onClick()
+    assert.equal(sidebarOpened.at(-1).kind, 'system-monitor-hud')
+    responseData.preferences.hud.actions = false
 
     harness.reset()
     const withSnoozeNodes = harness.expand(harness.render(Component, { t }))
@@ -2403,7 +2430,7 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.equal(payload.preferences.thresholds.gpuPower, 95)
   assert.equal(payload.preferences.thresholds.diskLatencyMs, 50)
   assert.equal(payload.preferences.thresholds.diskQueue, 2)
-  assert.deepEqual(payload.preferences.hud, { topbar: true, sidebar: false })
+  assert.deepEqual(payload.preferences.hud, { topbar: true, sidebar: false, actions: false })
   assert.deepEqual(payload.preferences.notifications, {
     enabled: false,
     quietEnabled: false,

@@ -19,7 +19,7 @@ Adds a **System monitor** section to the right-side Session panel of DeepSeek Ha
 - Energy details show when this monitoring session started, how long it has run, and an estimated boot time. CPU energy is cumulative since boot; GPU energy is cumulative since driver load.
 - A compact sparkline for CPU, memory, disks, GPU, and network. Open a metric to switch its range between `60s / 5m / 15m / 1h / 6h / 24h` and see average, minimum, and peak values. The 6-hour range uses 5-minute buckets; the 24-hour range uses hourly buckets and up to about 24 hours of minute history.
 - Four energy sparklines (cumulative energy, combined CPU + GPU power, CPU power, and GPU power), each with average, minimum, and peak values, following the selected range.
-- **Metrics CSV export**: export every local sample in the selected trend range as raw numeric CSV (ISO time, CPU / memory / memory pressure, GPU, network, CPU / GPU / total power, energy, per-disk usage and free space, and one usage column per GPU). The button is disabled with no samples; export does not resample or upload anything.
+- **UI languages**: Chinese, English, and Japanese; untranslated Japanese keys fall back to English. export every local sample in the selected trend range as raw numeric CSV (ISO time, CPU / memory / memory pressure, GPU, network, CPU / GPU / total power, energy, per-disk usage and free space, and one usage column per GPU). The button is disabled with no samples; export does not resample or upload anything.
 - **High-risk capability assessment**: v1.9 does not implement per-process network / GPU attribution or SMART hardware health. Non-privileged candidate queries are too slow, lack true per-process utilization, or lack detailed health data. See [risk assessment](RISK-ASSESSMENT.md).
 - **Threshold events**: CPU high usage, memory pressure, sustained GPU usage, disk space, Windows disk latency / queue saturation, GPU temperature, and GPU power protection. Each event records start, end, duration, current value, and peak, and is kept locally for about seven days.
 - **All alert rules are off by default.** No alert events are generated and no HUD is shown until you explicitly enable rules in Settings. The defaults below are the values used after a rule is enabled.
@@ -29,7 +29,7 @@ Adds a **System monitor** section to the right-side Session panel of DeepSeek Ha
 - **Durable minute history**: minute samples are kept for about 24 hours and persisted for the 1-hour / 6-hour / 24-hour views.
 - **Disk latency / queue saturation**: on Windows, read/write average latency and current queue length are sampled for each fixed disk. When the higher of read/write latency reaches `50 ms` and the queue length reaches `2` at the same time, a `diskSaturation` event is generated. You can disable the rule or change both thresholds in Settings.
 - **Electricity budget and billing cycle**: defaults to a local calendar-month cycle (start day 1–28, default 1); 80% is warning, 100% is critical, and the event ends below 75%. You can switch to the cumulative basis since the last reset. The ledger baseline is stored locally and survives DSH restarts. The budget is off by default.
-- **HUD badges**: warning / critical counts in the conversation header and/or sidebar footer; click a badge to open System monitor in the right sidebar. HUD is shown only while active alerts exist. Each position can be toggled in Settings.
+- **HUD badges**: warning / critical counts in the conversation header, the title-adjacent actions area (off by default), and/or the sidebar footer; click a badge to open System monitor in the right sidebar. HUD is shown only while active alerts exist. Each position can be toggled in Settings.
 - **Desktop notifications (off by default)**: after enabling the setting and granting system notification permission, the plugin notifies only for new warning / critical events. The current page session deduplicates by event and severity. Clicking a notification focuses DSH and opens the System monitor tab. Quiet hours use local time and support crossing midnight (for example 22–7); equal start and end hours disable the quiet window. No new notifications are sent or replayed during quiet hours. Events still active after a page refresh or plugin reload may notify again. No background sampling is added; unsupported or denied environments send nothing.
 - **Alert snoozing**: an active event can be snoozed for `15 minutes` or `1 hour`, then resumed. Snoozing only hides the HUD count; active events and the event history remain.
 - **Event evidence**: the process name / PID / CPU / memory, disk free / total, or GPU name associated with an event is stored with the event history. Disk saturation events also store read/write latency and queue length.
@@ -98,7 +98,7 @@ Reset does not clear hardware counters. It creates a new “since last reset” 
 
 ## HUD and alert snoozing
 
-- HUD has two optional positions: conversation header and sidebar footer. Both are enabled by default, but appear only when an alert is active. Each position can be toggled in **Settings → System monitor → HUD**.
+- HUD has three optional positions: conversation header utilities, title-adjacent actions (off by default), and sidebar footer. They appear only when an alert is active. Each position can be toggled in **Settings → System monitor → HUD**.
 - HUD shows `Warning N` / `Critical N` (both when mixed). Clicking either badge opens the System monitor tab in the right sidebar.
 - Snoozing is per condition (for example only disk C:), for 15 minutes or 1 hour. It excludes the event from HUD counts only; the active event list and event history keep it, and cards show a muted state and **Resume alerts**.
 - Snooze deadlines use this origin's browser `localStorage` (`dsh.systemMonitor.snoozes.v1`) and are shared across sessions in this window. Reset stats clears them. HUD switches, prices, and thresholds come from DSH plugin settings.
@@ -228,7 +228,7 @@ Reset does not clear hardware counters; it establishes a new baseline so “sinc
   },
   "preferences": {
     "samplingIntervalSeconds": 2,
-    "hud": { "topbar": true, "sidebar": true },
+    "hud": { "topbar": true, "sidebar": true, "actions": false },
     "budget": { "enabled": false, "limitYuan": 10, "monthly": true, "startDay": 1 },
     "visible": {
       "cpu": true, "memory": true, "disks": true, "gpu": true,
@@ -252,7 +252,7 @@ Reset does not clear hardware counters; it establishes a new baseline so “sinc
 
 `predictions.disk` is keyed by drive letter and contains `state` (`collecting` / `stable` / `forecast`), `freeBytes`, `slopeBytesPerHour`, `etaMs`, `beyondHorizon`, `confidence` (`high` / `medium` / `low`), `sampleCount`, and `spanMs`. `predictions.memory` has `state` (`collecting` / `stable` / `rising` / `falling`), `currentPressure`, `thresholdPercent`, `slopePercentPerHour`, `etaMs`, `confidence`, `sampleCount`, and `spanMs`. Forecasts use the latest hour of minute samples.
 
-`preferences` contains effective sampling, display, HUD, budget, and threshold settings. `hud.topbar` / `hud.sidebar` map to `hudTopbarEnabled` / `hudSidebarEnabled`; `budget.enabled` / `budget.limitYuan` / `budget.monthly` / `budget.startDay` map to `electricityBudgetEnabled` / `electricityBudgetYuan` / `electricityBudgetMonthly` / `electricityBudgetStartDay`; `thresholds.diskLatencyMs` / `thresholds.diskQueue` map to `diskLatencyThresholdMs` / `diskQueueThreshold`.
+`preferences` contains effective sampling, display, HUD, budget, and threshold settings. `hud.topbar` / `hud.sidebar` / `hud.actions` map to `hudTopbarEnabled` / `hudSidebarEnabled` / `hudActionsEnabled`; `budget.enabled` / `budget.limitYuan` / `budget.monthly` / `budget.startDay` map to `electricityBudgetEnabled` / `electricityBudgetYuan` / `electricityBudgetMonthly` / `electricityBudgetStartDay`; `thresholds.diskLatencyMs` / `thresholds.diskQueue` map to `diskLatencyThresholdMs` / `diskQueueThreshold`.
 
 `GET /system-monitor/history?window=60s|5m|15m|1h|6h|24h` (owner only) returns:
 

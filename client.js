@@ -81,6 +81,7 @@ window.__ModuleLoader__.load({
       showEnergy: true,
       hudTopbarEnabled: true,
       hudSidebarEnabled: true,
+      hudActionsEnabled: false,
       notifyEnabled: false,
       notifyQuietEnabled: false,
       notifyQuietStartHour: 22,
@@ -361,6 +362,7 @@ window.__ModuleLoader__.load({
       settingsHudHint: '在会话顶栏或侧栏底部显示活动事件；默认只在注意或风险时出现，点击打开右侧系统监控。',
       settingsHudTopbar: '会话顶栏',
       settingsHudSidebar: '侧栏底部',
+      settingsHudActions: '会话标题旁（默认关闭）',
       settingsNotifyTitle: '桌面通知',
       settingsNotifyHint: '默认关闭。开启后，仅在提醒规则启用且出现新的警告 / 风险事件时调用系统通知；不增加后台采样。',
       settingsNotifyEnabled: '启用桌面通知（需要权限）',
@@ -620,6 +622,7 @@ window.__ModuleLoader__.load({
       settingsHudHint: 'Show active alerts in the conversation header or at the sidebar foot. Shown only for warning or critical alerts; click to open System monitor on the right.',
       settingsHudTopbar: 'Conversation header',
       settingsHudSidebar: 'Sidebar footer',
+      settingsHudActions: 'Beside the conversation title (off by default)',
       settingsNotifyTitle: 'Desktop notifications',
       settingsNotifyHint: 'Off by default. When enabled, system notifications are sent only for new warning / critical events from enabled alert rules; no extra background sampling is added.',
       settingsNotifyEnabled: 'Enable desktop notifications (permission required)',
@@ -639,6 +642,66 @@ window.__ModuleLoader__.load({
       resetDone: 'Stats reset',
       resetFailed: 'Reset failed, retry',
       resetTitle: 'Clear trend history and reset the CPU package energy baseline; all sessions in this window share it; the hardware counter is not cleared',
+    }
+
+    const ja = {
+      ...en,
+      title: 'システムモニター',
+      loading: 'システム統計を読み込み中…',
+      error: '現在の統計を取得できません',
+      stale: '更新されていません。再試行中…',
+      cpu: 'CPU',
+      memory: 'メモリ',
+      disk: 'ディスク',
+      gpu: 'GPU',
+      network: 'ネットワーク',
+      energy: '電力',
+      statusWarmup: '傾向を監視中…',
+      statusOk: '正常に動作中',
+      statusPartial: '一部の指標を利用できません',
+      severityWarning: '注意',
+      severityCritical: 'リスク',
+      eventsToggle: 'イベント',
+      trendRangeLabel: 'トレンド範囲',
+      exportCsv: 'CSV をエクスポート',
+      exportMetricsCsv: '指標 CSV をエクスポート',
+      exportMetricsHint: '現在のトレンド範囲のローカルサンプルを元の数値でエクスポート',
+      settingsNav: 'システムモニター',
+      settingsTitle: 'システムモニター設定',
+      settingsGroupBasic: '価格とサンプリング',
+      settingsGroupAlerts: 'アラートルール',
+      settingsGroupBudget: '電力予算',
+      settingsGroupDisplay: '表示と HUD',
+      settingsAlertsTitle: 'アラートしきい値',
+      settingsTemplatesTitle: 'しきい値テンプレート',
+      settingsTemplateRelaxed: 'ゆるやか',
+      settingsTemplateBalanced: 'バランス',
+      settingsTemplateStrict: '厳格',
+      settingsScheduleTitle: 'アラートスケジュール',
+      settingsScheduleEnabled: 'スケジュールでのみアラートを有効化',
+      settingsScheduleWeekdaysOnly: '平日のみ',
+      settingsScheduleStartHour: '開始時刻（0–23）',
+      settingsScheduleEndHour: '終了時刻（0–23）',
+      settingsBudgetEnabled: '累積電力予算のアラートを有効にする',
+      settingsBudgetLabel: '予算（元）',
+      settingsBudgetMonthly: 'カレンダー月ごとに計算',
+      settingsBudgetStartDay: '期間開始日（毎月 1–28 日）',
+      settingsHudTitle: 'HUD バッジ',
+      settingsHudTopbar: '会話ヘッダー',
+      settingsHudSidebar: 'サイドバー下部',
+      settingsHudActions: '会話タイトル横（既定はオフ）',
+      settingsNotifyTitle: 'デスクトップ通知',
+      settingsNotifyEnabled: 'デスクトップ通知を有効にする（権限が必要）',
+      settingsNotifyQuietEnabled: 'おやすみ時間を有効にする',
+      settingsNotifyPermission_granted: 'システム通知の権限：許可済み',
+      settingsNotifyPermission_denied: 'システム通知の権限：拒否されています。システム設定で再許可してください',
+      settingsNotifyPermission_default: 'システム通知の権限：未要求。有効化すると要求します',
+      settingsNotifyPermission_unsupported: 'この環境ではデスクトップ通知を利用できません',
+      notifyTitle: 'システムモニターのアラート',
+      settingsSave: '保存',
+      settingsSaving: '保存中…',
+      settingsSaved: '保存しました',
+      settingsRestoreDefaults: '既定値に戻す',
     }
 
     const STYLE = `
@@ -3618,16 +3681,19 @@ window.__ModuleLoader__.load({
       const hudPreferences = data.preferences?.hud ?? {}
       const enabled = variant === 'topbar'
         ? hudPreferences.topbar !== false
+        : variant === 'actions'
+          ? hudPreferences.actions === true
         : hudPreferences.sidebar !== false
       if (!enabled) return null
       const active = Array.isArray(data.alerts?.active) ? data.alerts.active : []
       const model = hudSummary(active, state.snoozes ?? {}, t)
       if (model === null) return null
       const rail = variant === 'sidebar' && wide === false
+      const styleVariant = variant === 'actions' ? 'topbar' : variant
       const aria = t('hudAria', { text: model.text })
       return h('button', {
         type: 'button',
-        className: `dsh-sysmon__hud dsh-sysmon__hud--${variant} dsh-sysmon__hud--${model.tone}${rail ? ' dsh-sysmon__hud--rail' : ''}`,
+        className: `dsh-sysmon__hud dsh-sysmon__hud--${styleVariant} dsh-sysmon__hud--${model.tone}${rail ? ' dsh-sysmon__hud--rail' : ''}`,
         'data-hud': variant,
         'data-severity': model.critical > 0 ? 'critical' : 'warning',
         'aria-label': aria,
@@ -3695,6 +3761,7 @@ window.__ModuleLoader__.load({
         showEnergy: bool('showEnergy'),
         hudTopbarEnabled: bool('hudTopbarEnabled'),
         hudSidebarEnabled: bool('hudSidebarEnabled'),
+        hudActionsEnabled: bool('hudActionsEnabled'),
         notifyEnabled: bool('notifyEnabled'),
         notifyQuietEnabled: bool('notifyQuietEnabled'),
         notifyQuietStartHour: text('notifyQuietStartHour'),
@@ -3768,6 +3835,7 @@ window.__ModuleLoader__.load({
         showEnergy: draft.showEnergy === true,
         hudTopbarEnabled: draft.hudTopbarEnabled === true,
         hudSidebarEnabled: draft.hudSidebarEnabled === true,
+        hudActionsEnabled: draft.hudActionsEnabled === true,
         notifyEnabled: draft.notifyEnabled === true,
         notifyQuietEnabled: draft.notifyQuietEnabled === true,
         notifyQuietStartHour: quietStart,
@@ -4185,6 +4253,7 @@ window.__ModuleLoader__.load({
               [
                 ['hudTopbarEnabled', 'settingsHudTopbar'],
                 ['hudSidebarEnabled', 'settingsHudSidebar'],
+                ['hudActionsEnabled', 'settingsHudActions'],
               ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
           h('div', { key: 'notifyOptions', className: 'dsh-sysmonSettings__section' },
             h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsNotifyTitle')),
@@ -4246,7 +4315,17 @@ window.__ModuleLoader__.load({
         desktopNotifiedAlerts.clear()
         const snapshotStore = createSnapshotStore()
         ctx.effect(() => () => snapshotStore.stop(), 'system-monitor: shared snapshot sampler')
-        ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'system-monitor: dictionaries')
+        ctx.effect(() => ctx.locale.register(NS, { zh, en, ja }), 'system-monitor: dictionaries')
+        if (typeof ctx.locale.addLanguage === 'function') {
+          ctx.effect(() => {
+            try {
+              return ctx.locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' })
+            } catch {
+              // The host may already provide Japanese; the namespace dictionary still applies.
+              return () => {}
+            }
+          }, 'system-monitor: Japanese language')
+        }
         const labelText = ctx.locale.bind(NS)
         let openHudMonitor = () => {}
         function SystemMonitorPanelWithStore(props) {
@@ -4257,6 +4336,14 @@ window.__ModuleLoader__.load({
             ...props,
             snapshotStore,
             variant: 'topbar',
+            open: () => openHudMonitor(),
+          })
+        }
+        function SystemMonitorActionsHud(props) {
+          return SystemMonitorHud({
+            ...props,
+            snapshotStore,
+            variant: 'actions',
             open: () => openHudMonitor(),
           })
         }
@@ -4281,6 +4368,13 @@ window.__ModuleLoader__.load({
           order: -4,
           locale: NS,
         }, SystemMonitorTopbarHud))
+        ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+          name: 'conversation.session.header.actions',
+          id: 'system-monitor-hud',
+          order: 4,
+          label: () => labelText('title'),
+          locale: NS,
+        }, SystemMonitorActionsHud))
         ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
           name: 'sidebar.footer.action',
           id: 'system-monitor-hud',
