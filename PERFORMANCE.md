@@ -10,8 +10,8 @@ Reference baseline and first optimization measurements (Windows 11, 16 logical c
 
 | Item / 项目 | Before / 优化前 | After first pass / 第一轮优化 | Gate / 门禁 |
 | --- | ---: | ---: | ---: |
-| Monitor PowerShell helper CPU | ~8.5% of one core average; ~10.9% sample | ~4.7–5.2% of one core over 12–15s | ≤6% of one logical core, 60s average |
-| Helper working set | ~165–172 MB | ~167 MB steady; 187 MB warm-up | ≤190 MB steady, no upward trend |
+| Monitor PowerShell helper CPU | ~8.5% of one core average; ~10.9% sample | ~4.4–5.2% of one core after warm-up | ≤6% of one logical core, 60s average |
+| Helper working set | ~165–172 MB | ~168 MB steady; roughly 187–250 MB during startup warm-up | ≤190 MB steady after 60s, no upward trend |
 | Raw ring write | ~163 KB every 30s (~20 MB/hour) | ~158 KB every 60s (~9.5 MB/hour) | ≤12 MB/hour in default state |
 | UI polling | 2s visible / 2s hidden | 2s focused / 30s hidden or unfocused, immediate refresh on return | inactive poll ≤30s |
 | Top-process enumeration | ~2s | ~4s default (2× sampling interval) | never faster than 2s unless explicitly requested |
