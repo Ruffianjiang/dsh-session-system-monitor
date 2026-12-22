@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import {
   SystemMonitor,
+  buildWindowsNetworkScript,
   cpuCoreTimes,
   cpuTimes,
   cpuUsage,
@@ -250,6 +251,14 @@ test('Windows disk parsing keeps read/write latency and queue length', () => {
   })
 })
 
+test('Windows helper loop cadence follows sampling interval', () => {
+  assert.match(buildWindowsNetworkScript(2000), /\$interval = 2000/)
+  assert.match(buildWindowsNetworkScript(5000), /\$interval = 5000/)
+  assert.match(buildWindowsNetworkScript(1), /\$interval = 1000/)
+  assert.match(buildWindowsNetworkScript(120000), /\$interval = 60000/)
+  assert.doesNotMatch(buildWindowsNetworkScript(2000), /\$interval = 1000/)
+})
+
 test('Linux /proc/net/dev parsing skips loopback and sums rx/tx bytes', () => {
   const sample = [
     'Inter-|   Receive                                                |  Transmit',
@@ -284,6 +293,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.license, 'SEE LICENSE IN LICENSE')
   assert.ok(pkg.files.includes('README.en.md'))
   assert.ok(pkg.files.includes('SECURITY.en.md'))
+  assert.ok(pkg.files.includes('PERFORMANCE.md'))
   assert.equal(pkg.author, 'Ruffianjiang')
   assert.equal(pkg.repository.url, 'git+https://github.com/Ruffianjiang/dsh-session-system-monitor.git')
   assert.equal(pkg.homepage, 'https://github.com/Ruffianjiang/dsh-session-system-monitor#readme')
@@ -292,7 +302,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -1020,6 +1030,8 @@ test('client factory registers the Session panel section and matching zh/en dict
   const clientSource = readFileSync(path.join(root, 'client.js'), 'utf8')
   const usedLocaleKeys = new Set([...clientSource.matchAll(/\bt\('([^']+)'/g)].map(match => match[1]))
   assert.ok(usedLocaleKeys.size > 0)
+  assert.match(clientSource, /const HIDDEN_POLL_MS = 30_000/)
+  assert.match(clientSource, /\['visibilitychange', 'focus', 'blur'\]/)
   assert.match(clientSource, /\.dsh-sysmon__row\[aria-expanded='true'\] \{[^}]*box-shadow: inset 3px 0 0 var\(--dsw-alias-brand-primary\)/)
   assert.match(clientSource, /\.dsh-sysmon__body \{[^}]*border: 1px solid var\(--dsw-alias-border-l1\)/)
   assert.match(clientSource, /\.dsh-sysmon__row \{[^}]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/)

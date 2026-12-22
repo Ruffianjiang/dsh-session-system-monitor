@@ -45,6 +45,7 @@
     "README.en.md",
     "SECURITY.md",
     "SECURITY.en.md",
+    "PERFORMANCE.md",
     "LICENSE"
   ],
   "engines": {

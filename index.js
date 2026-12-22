@@ -17,7 +17,7 @@ const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
 const RESET_ROUTE = '/system-monitor/reset'
 const HISTORY_ROUTE = '/system-monitor/history'
 const REPORT_ROUTE = '/system-monitor/report'
-const RAW_PERSIST_INTERVAL_MS = 30_000
+const RAW_PERSIST_INTERVAL_MS = 60_000
 
 export const DEFAULT_ELECTRICITY_PRICE = 0.5
 export const DEFAULT_ELECTRICITY_BUDGET_YUAN = 10

@@ -14,6 +14,7 @@ window.__ModuleLoader__.load({
     const DEFAULT_ELECTRICITY_PRICE = 0.5
     const MAX_ELECTRICITY_PRICE = 100
     const POLL_MS = 2000
+    const HIDDEN_POLL_MS = 30_000
     const HISTORY_REFRESH_MS = 5000
     const FETCH_TIMEOUT_MS = 8000
     const TREND_WINDOW_MS = 60_000
@@ -2224,6 +2225,8 @@ window.__ModuleLoader__.load({
       let started = false
       let stopped = false
       let timer = null
+      let polling = false
+      let visibilityListener = null
       let controller = null
       let resetting = false
       let resetController = null
@@ -2440,8 +2443,43 @@ window.__ModuleLoader__.load({
         }
       }
 
-      async function poll() {
+      function pollDelayMs() {
+        try {
+          if (typeof document !== 'undefined') {
+            if (document.visibilityState === 'hidden') return HIDDEN_POLL_MS
+            if (typeof document.hasFocus === 'function' && !document.hasFocus()) return HIDDEN_POLL_MS
+          }
+        } catch {
+          // Fall back to the foreground cadence when visibility is unavailable.
+        }
+        return POLL_MS
+      }
+
+      function scheduleNextPoll() {
         if (stopped) return
+        if (timer !== null) clearTimeout(timer)
+        timer = setTimeout(() => {
+          timer = null
+          void poll()
+        }, pollDelayMs())
+      }
+
+      function handleVisibilityChange() {
+        if (stopped) return
+        if (pollDelayMs() === POLL_MS && !polling) {
+          if (timer !== null) {
+            clearTimeout(timer)
+            timer = null
+          }
+          void poll()
+          return
+        }
+        if (timer !== null) scheduleNextPoll()
+      }
+
+      async function poll() {
+        if (stopped || polling) return
+        polling = true
         controller = new AbortController()
         const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
         try {
@@ -2474,9 +2512,10 @@ window.__ModuleLoader__.load({
           if (!stopped) update(previous => ({ ...previous, error: true, loading: false }))
         } finally {
           clearTimeout(abortTimer)
+          polling = false
           if (!stopped) {
             maybeRefreshHistory()
-            timer = setTimeout(poll, POLL_MS)
+            scheduleNextPoll()
           }
         }
       }
@@ -2484,6 +2523,12 @@ window.__ModuleLoader__.load({
       function start() {
         if (started || stopped) return
         started = true
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          visibilityListener = handleVisibilityChange
+          for (const eventName of ['visibilitychange', 'focus', 'blur']) {
+            document.addEventListener(eventName, visibilityListener)
+          }
+        }
         void poll()
       }
 
@@ -2500,6 +2545,12 @@ window.__ModuleLoader__.load({
         if (timer !== null) {
           clearTimeout(timer)
           timer = null
+        }
+        if (visibilityListener !== null && typeof document !== 'undefined') {
+          for (const eventName of ['visibilitychange', 'focus', 'blur']) {
+            document.removeEventListener?.(eventName, visibilityListener)
+          }
+          visibilityListener = null
         }
         controller?.abort()
         resetController?.abort()
