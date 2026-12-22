@@ -19,7 +19,7 @@ Reference baseline and first optimization measurements (Windows 11, 16 logical c
 
 These are engineering budgets for this reference machine, not a promise across every PC. Re-measure after any helper, sampling, storage, or UI polling change. If a feature exceeds a gate, optimize it before shipping or make it an explicitly opt-in mode.
 
-`npm/test` and the live Windows monitor test cover functional behavior. The performance gate is checked manually with the procedure below until a dedicated benchmark recorder is added.
+`node --test test/monitor.test.mjs` and the live Windows monitor test cover functional behavior. The performance gate can be recorded with `pwsh -NoProfile -File scripts/measure-v19-performance.ps1` (default: 60s warm-up, 30s sample); it exits nonzero when CPU, steady RSS, or estimated raw-write budget is exceeded.
 
 ## Measurement procedure / 复测方法
 
