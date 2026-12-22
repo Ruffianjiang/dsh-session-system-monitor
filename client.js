@@ -193,6 +193,8 @@ window.__ModuleLoader__.load({
       dailyReportPeakDisk: '磁盘最高占用：{value}',
       dailyReportGenerated: '生成于 {time}',
       exportCsv: '导出 CSV',
+      exportMetricsCsv: '导出指标 CSV',
+      exportMetricsHint: '导出当前趋势范围的全部本地样本（原始数值）',
       exportJson: '导出 JSON',
       exportReport: '导出日报',
       copyReport: '复制日报',
@@ -209,7 +211,7 @@ window.__ModuleLoader__.load({
       eventsToggle: '事件记录',
       eventsHistoryTitle: '近期事件',
       eventsEmpty: '暂无事件',
-      trendStats: '趋势平均 {avg} · 峰值 {peak}',
+      trendStats: '趋势平均 {avg} · 峰值 {peak} · 最低 {min}',
       trendCollecting: '正在收集趋势…',
       networkTrendAvg: '趋势平均 ↑ {up} ↓ {down}',
       networkTrendPeak: '趋势峰值 ↑ {up} ↓ {down}',
@@ -450,6 +452,8 @@ window.__ModuleLoader__.load({
       dailyReportPeakDisk: 'Highest disk usage: {value}',
       dailyReportGenerated: 'Generated at {time}',
       exportCsv: 'Export CSV',
+      exportMetricsCsv: 'Export metrics CSV',
+      exportMetricsHint: 'Export all local samples in the current trend range as raw numeric values',
       exportJson: 'Export JSON',
       exportReport: 'Export report',
       copyReport: 'Copy report',
@@ -466,7 +470,7 @@ window.__ModuleLoader__.load({
       eventsToggle: 'Events',
       eventsHistoryTitle: 'Recent events',
       eventsEmpty: 'No events yet',
-      trendStats: 'Trend avg {avg} · peak {peak}',
+      trendStats: 'Trend avg {avg} · peak {peak} · min {min}',
       trendCollecting: 'Collecting trend…',
       networkTrendAvg: 'Trend avg ↑ {up} ↓ {down}',
       networkTrendPeak: 'Trend peak ↑ {up} ↓ {down}',
@@ -1954,6 +1958,52 @@ window.__ModuleLoader__.load({
       return lines.join('\r\n')
     }
 
+    function metricsCsv(samples) {
+      const list = (Array.isArray(samples) ? samples : [])
+        .filter(sample => sample && Number.isFinite(sample.t))
+        .slice()
+        .sort((left, right) => left.t - right.t)
+      const diskIds = [...new Set(list.flatMap(sample => Object.keys(sample.disks ?? {})))].sort()
+      const gpuCount = list.reduce((max, sample) => (
+        Math.max(max, Array.isArray(sample.gpus) ? sample.gpus.length : 0)
+      ), 0)
+      const columns = [
+        'timestamp', 'iso_time', 'cpu_percent', 'memory_percent', 'memory_pressure_percent',
+        'gpu_max_percent', 'gpu_temperature_c', 'gpu_power_percent', 'network_down_bps',
+        'network_up_bps', 'network_total_bps', 'cpu_power_w', 'gpu_power_w', 'total_power_w', 'energy_wh',
+        ...diskIds.flatMap(id => [`disk[${id}]_percent`, `disk[${id}]_free_bytes`]),
+        ...Array.from({ length: gpuCount }, (_, index) => `gpu_${index}_percent`),
+      ]
+      const lines = [columns.map(csvCell).join(',')]
+      for (const sample of list) {
+        const row = [
+          sample.t,
+          new Date(sample.t).toISOString(),
+          sample.cpu,
+          sample.memory,
+          sample.memoryPressure,
+          sample.gpuMax,
+          sample.gpuTemperatureC,
+          sample.gpuPowerPercent,
+          sample.down,
+          sample.up,
+          sample.networkTotal,
+          sample.cpuPowerW,
+          sample.gpuPowerW,
+          sample.totalPowerW,
+          sample.energyWh,
+        ]
+        for (const id of diskIds) {
+          row.push(sample.disks?.[id] ?? null, sample.diskFreeBytes?.[id] ?? null)
+        }
+        for (let index = 0; index < gpuCount; index += 1) {
+          row.push(Array.isArray(sample.gpus) ? sample.gpus[index] ?? null : null)
+        }
+        lines.push(row.map(csvCell).join(','))
+      }
+      return lines.join('\r\n')
+    }
+
     function eventsJson(events) {
       return JSON.stringify({
         exportedAt: new Date().toISOString(),
@@ -2053,17 +2103,23 @@ window.__ModuleLoader__.load({
       if (points.length === 0) return null
       let sum = 0
       let peak = -Infinity
+      let min = Infinity
       for (const point of points) {
         sum += point.v
         if (point.v > peak) peak = point.v
+        if (point.v < min) min = point.v
       }
-      return { avg: sum / points.length, peak }
+      return { avg: sum / points.length, peak, min }
     }
 
     function trendStatsFor(points, formatter, t) {
       if (points.length < 2) return t('trendCollecting')
       const stats = meanAndPeak(points)
-      return t('trendStats', { avg: formatter(stats.avg), peak: formatter(stats.peak) })
+      return t('trendStats', {
+        avg: formatter(stats.avg),
+        peak: formatter(stats.peak),
+        min: formatter(stats.min),
+      })
     }
 
     function sustainedFor(history, read, threshold) {
@@ -2913,7 +2969,9 @@ window.__ModuleLoader__.load({
       }
       if (cpuPoints.length >= 2) {
         const stats = meanAndPeak(cpuPoints)
-        cpuDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
+        cpuDetails.push(t('trendStats', {
+          avg: formatPercent(stats.avg), peak: formatPercent(stats.peak), min: formatPercent(stats.min),
+        }))
       } else if (isFiniteNumber(cpu.percent)) {
         cpuDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
       }
@@ -2956,7 +3014,9 @@ window.__ModuleLoader__.load({
       }
       if (memoryPoints.length >= 2) {
         const stats = meanAndPeak(memoryPoints)
-        memoryDetails.push(t('trendStats', { avg: formatPercent(stats.avg), peak: formatPercent(stats.peak) }))
+        memoryDetails.push(t('trendStats', {
+          avg: formatPercent(stats.avg), peak: formatPercent(stats.peak), min: formatPercent(stats.min),
+        }))
       } else if (isFiniteNumber(memory.percent)) {
         memoryDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
       }
@@ -2978,6 +3038,20 @@ window.__ModuleLoader__.load({
         value: trendRange.id,
         onChange: event => snapshotStore.setTrendRange(event.target.value),
       }, TREND_RANGES.map(item => h('option', { key: item.id, value: item.id }, t(item.labelKey)))),
+      h('button', {
+        type: 'button',
+        className: 'dsh-sysmon__eventsButton',
+        'data-action': 'export-metrics-csv',
+        disabled: chartHistory.length === 0,
+        title: t('exportMetricsHint'),
+        onClick: () => {
+          downloadTextFile(
+            `system-monitor-metrics-${trendRange.id}-${fileTimeStamp(Date.now())}.csv`,
+            `\ufeff${metricsCsv(chartHistory)}`,
+            'text/csv;charset=utf-8',
+          )
+        },
+      }, t('exportMetricsCsv')),
       h('button', {
         type: 'button',
         className: 'dsh-sysmon__eventsButton',
@@ -3170,6 +3244,7 @@ window.__ModuleLoader__.load({
             diskDetails.push(t('trendStats', {
               avg: formatPercent(stats.avg),
               peak: formatPercent(stats.peak),
+              min: formatPercent(stats.min),
             }))
           } else if (isFiniteNumber(disk.percent)) {
             diskDetails.push(chartReady ? t('trendCollecting') : t('historyLoading'))
@@ -3260,6 +3335,7 @@ window.__ModuleLoader__.load({
             details.push(t('trendStats', {
               avg: formatPercent(stats.avg),
               peak: formatPercent(stats.peak),
+              min: formatPercent(stats.min),
             }))
           } else if (isFiniteNumber(gpu.percent)) {
             details.push(chartReady ? t('trendCollecting') : t('historyLoading'))
