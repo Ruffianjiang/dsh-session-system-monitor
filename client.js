@@ -75,6 +75,10 @@ window.__ModuleLoader__.load({
       showEnergy: true,
       hudTopbarEnabled: true,
       hudSidebarEnabled: true,
+      notifyEnabled: false,
+      notifyQuietEnabled: false,
+      notifyQuietStartHour: 22,
+      notifyQuietEndHour: 7,
     })
     const SAMPLING_INTERVALS = [2, 5, 10, 30]
 
@@ -298,6 +302,18 @@ window.__ModuleLoader__.load({
       settingsHudHint: '在会话顶栏或侧栏底部显示活动事件；默认只在注意或风险时出现，点击打开右侧系统监控。',
       settingsHudTopbar: '会话顶栏',
       settingsHudSidebar: '侧栏底部',
+      settingsNotifyTitle: '桌面通知',
+      settingsNotifyHint: '默认关闭。开启后，仅在提醒规则启用且出现新的警告 / 风险事件时调用系统通知；不增加后台采样。',
+      settingsNotifyEnabled: '启用桌面通知（需要权限）',
+      settingsNotifyQuietEnabled: '启用免打扰时段',
+      settingsNotifyQuietStart: '开始小时（0–23）',
+      settingsNotifyQuietEnd: '结束小时（0–23）',
+      settingsNotifyQuietHint: '按本地时间；开始晚于结束时跨夜生效（例如 22–7），相同时不生效。免打扰期间不发送新通知。',
+      settingsNotifyPermission_granted: '系统通知权限：已允许',
+      settingsNotifyPermission_denied: '系统通知权限：已拒绝，请在系统设置中重新允许',
+      settingsNotifyPermission_default: '系统通知权限：尚未请求，勾选启用时会请求',
+      settingsNotifyPermission_unsupported: '当前环境不支持桌面通知',
+      notifyTitle: '系统监控提醒',
       settingsRestoreDefaults: '恢复默认值',
       settingsDefaultsRestored: '已恢复默认值',
       reset: '重置统计',
@@ -527,6 +543,18 @@ window.__ModuleLoader__.load({
       settingsHudHint: 'Show active alerts in the conversation header or at the sidebar foot. Shown only for warning or critical alerts; click to open System monitor on the right.',
       settingsHudTopbar: 'Conversation header',
       settingsHudSidebar: 'Sidebar footer',
+      settingsNotifyTitle: 'Desktop notifications',
+      settingsNotifyHint: 'Off by default. When enabled, system notifications are sent only for new warning / critical events from enabled alert rules; no extra background sampling is added.',
+      settingsNotifyEnabled: 'Enable desktop notifications (permission required)',
+      settingsNotifyQuietEnabled: 'Enable quiet hours',
+      settingsNotifyQuietStart: 'Start hour (0–23)',
+      settingsNotifyQuietEnd: 'End hour (0–23)',
+      settingsNotifyQuietHint: 'Uses local time. Start later than end crosses midnight (for example 22–7); equal hours disable the quiet window. No new notifications are sent during quiet hours.',
+      settingsNotifyPermission_granted: 'System notification permission: granted',
+      settingsNotifyPermission_denied: 'System notification permission: denied; allow it again in system settings',
+      settingsNotifyPermission_default: 'System notification permission: not requested yet; enabling asks for it',
+      settingsNotifyPermission_unsupported: 'Desktop notifications are not supported in this environment',
+      notifyTitle: 'System monitor alert',
       settingsRestoreDefaults: 'Restore defaults',
       settingsDefaultsRestored: 'Defaults restored',
       reset: 'Reset stats',
@@ -1645,6 +1673,38 @@ window.__ModuleLoader__.load({
       } catch {
         // Storage may be unavailable in embedded contexts; snoozes stay in memory.
       }
+    }
+
+    const desktopNotifiedAlerts = new Map()
+
+    function notificationPermissionState() {
+      try {
+        if (typeof Notification !== 'function') return 'unsupported'
+        if (Notification.permission === 'granted') return 'granted'
+        if (Notification.permission === 'denied') return 'denied'
+        return 'default'
+      } catch {
+        return 'unsupported'
+      }
+    }
+
+    function requestDesktopNotificationPermission() {
+      try {
+        if (typeof Notification !== 'function') return
+        if (Notification.permission !== 'default' || typeof Notification.requestPermission !== 'function') return
+        const pending = Notification.requestPermission()
+        if (pending && typeof pending.catch === 'function') pending.catch(() => {})
+      } catch {
+        // Permission APIs vary between hosts; notifications simply stay disabled.
+      }
+    }
+
+    function isQuietHour(nowMs, startHour, endHour) {
+      const start = Math.max(0, Math.min(23, Math.round(Number(startHour))))
+      const end = Math.max(0, Math.min(23, Math.round(Number(endHour))))
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return false
+      const hour = new Date(nowMs).getHours()
+      return start < end ? hour >= start && hour < end : hour >= start || hour < end
     }
 
     function alertSnoozeKey(event) {
@@ -3344,6 +3404,43 @@ window.__ModuleLoader__.load({
     function SystemMonitorHud({ t, snapshotStore, variant, wide = true, open = null }) {
       const state = useSystemSnapshot(snapshotStore)
       const data = state.data
+      React.useEffect(() => {
+        if (variant !== 'topbar' || !data) return
+        const active = Array.isArray(data.alerts?.active) ? data.alerts.active : []
+        const activeIds = new Set(active.map(event => event?.id).filter(id => typeof id === 'string'))
+        for (const id of [...desktopNotifiedAlerts.keys()]) {
+          if (!activeIds.has(id)) desktopNotifiedAlerts.delete(id)
+        }
+        const preferences = data.preferences?.notifications
+        if (preferences?.enabled !== true) return
+        if (typeof Notification !== 'function' || Notification.permission !== 'granted') return
+        const now = Date.now()
+        const quiet = preferences.quietEnabled === true
+          && isQuietHour(now, preferences.quietStartHour, preferences.quietEndHour)
+        for (const event of active) {
+          if (typeof event?.id !== 'string') continue
+          if (desktopNotifiedAlerts.get(event.id) === event.severity) continue
+          if (alertSnoozeUntil(state.snoozes, event) > now) continue
+          if (quiet) {
+            desktopNotifiedAlerts.set(event.id, event.severity)
+            continue
+          }
+          try {
+            const notification = new Notification(t('notifyTitle'), {
+              body: alertEventText(event, t),
+              tag: `dsh-system-monitor:${event.id}`,
+            })
+            desktopNotifiedAlerts.set(event.id, event.severity)
+            notification.onclick = () => {
+              try { globalThis.window?.focus?.() } catch {}
+              try { if (typeof open === 'function') open() } catch {}
+              try { notification.close?.() } catch {}
+            }
+          } catch {
+            // A blocked or unsupported Notification constructor must not break the HUD.
+          }
+        }
+      }, [variant, data?.alerts?.active, data?.preferences?.notifications, state.snoozes, t, open])
       if (!data) return null
       const hudPreferences = data.preferences?.hud ?? {}
       const enabled = variant === 'topbar'
@@ -3419,6 +3516,10 @@ window.__ModuleLoader__.load({
         showEnergy: bool('showEnergy'),
         hudTopbarEnabled: bool('hudTopbarEnabled'),
         hudSidebarEnabled: bool('hudSidebarEnabled'),
+        notifyEnabled: bool('notifyEnabled'),
+        notifyQuietEnabled: bool('notifyQuietEnabled'),
+        notifyQuietStartHour: text('notifyQuietStartHour'),
+        notifyQuietEndHour: text('notifyQuietEndHour'),
       }
     }
 
@@ -3438,12 +3539,14 @@ window.__ModuleLoader__.load({
       const processMemoryThreshold = parseBoundedNumber(draft.processMemoryThresholdPercent, 1, 100, 1)
       const processDuration = parseBoundedNumber(draft.processDurationSeconds, 30, 900)
       const budget = parseBoundedNumber(draft.electricityBudgetYuan, 0, 100000, 2)
+      const quietStart = parseBoundedNumber(draft.notifyQuietStartHour, 0, 23)
+      const quietEnd = parseBoundedNumber(draft.notifyQuietEndHour, 0, 23)
       if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
         || memoryThreshold === null || memoryDuration === null || diskThreshold === null
         || diskLatencyThreshold === null || diskQueueThreshold === null
         || gpuThreshold === null || gpuDuration === null
         || processCpuThreshold === null || processMemoryThreshold === null
-        || processDuration === null || budget === null) return null
+        || processDuration === null || budget === null || quietStart === null || quietEnd === null) return null
       return {
         electricityPriceYuanPerKwh: price,
         electricityBudgetEnabled: draft.electricityBudgetEnabled === true,
@@ -3476,6 +3579,10 @@ window.__ModuleLoader__.load({
         showEnergy: draft.showEnergy === true,
         hudTopbarEnabled: draft.hudTopbarEnabled === true,
         hudSidebarEnabled: draft.hudSidebarEnabled === true,
+        notifyEnabled: draft.notifyEnabled === true,
+        notifyQuietEnabled: draft.notifyQuietEnabled === true,
+        notifyQuietStartHour: quietStart,
+        notifyQuietEndHour: quietEnd,
       }
     }
 
@@ -3618,7 +3725,7 @@ window.__ModuleLoader__.load({
               )))
       }
 
-      const displayToggle = (field, labelKey) => h('label', {
+      const displayToggle = (field, labelKey, onChecked = null) => h('label', {
         key: field,
         className: 'dsh-sysmonSettings__check',
       },
@@ -3627,7 +3734,11 @@ window.__ModuleLoader__.load({
         'data-field': field,
         checked: draft[field] === true,
         disabled: saving || !writable,
-        onChange: event => updateDraft(field, event.target.checked),
+        onChange: event => {
+          const checked = event.target.checked
+          updateDraft(field, checked)
+          if (checked && typeof onChecked === 'function') onChecked()
+        },
       }),
       h('span', null, t(labelKey)))
 
@@ -3832,6 +3943,32 @@ window.__ModuleLoader__.load({
                 ['hudTopbarEnabled', 'settingsHudTopbar'],
                 ['hudSidebarEnabled', 'settingsHudSidebar'],
               ].map(([field, labelKey]) => displayToggle(field, labelKey)))),
+          h('div', { key: 'notifyOptions', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsNotifyTitle')),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsNotifyHint')),
+            h('div', { className: 'dsh-sysmonSettings__checks' },
+              displayToggle('notifyEnabled', 'settingsNotifyEnabled', requestDesktopNotificationPermission),
+              displayToggle('notifyQuietEnabled', 'settingsNotifyQuietEnabled')),
+            h('p', { className: 'dsh-sysmonSettings__hint' },
+              t(`settingsNotifyPermission_${notificationPermissionState()}`)),
+            h('div', null,
+              numberField(
+                'notifyQuietStartHour',
+                t('settingsNotifyQuietStart'),
+                t('settingsNotifyQuietStart'),
+                0,
+                23,
+                1,
+              ),
+              numberField(
+                'notifyQuietEndHour',
+                t('settingsNotifyQuietEnd'),
+                t('settingsNotifyQuietEnd'),
+                0,
+                23,
+                1,
+              )),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsNotifyQuietHint'))),
         ]),
 
         h('div', { className: 'dsh-sysmonSettings__row' },
@@ -3863,6 +4000,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
+        desktopNotifiedAlerts.clear()
         const snapshotStore = createSnapshotStore()
         ctx.effect(() => () => snapshotStore.stop(), 'system-monitor: shared snapshot sampler')
         ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'system-monitor: dictionaries')

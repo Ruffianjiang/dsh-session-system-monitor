@@ -229,6 +229,28 @@ export const Config = Schema.object({
   showEnergy: visibleSetting('showEnergy', '显示能耗与电费'),
   hudTopbarEnabled: visibleSetting('hudTopbarEnabled', '在会话顶栏显示系统监控 HUD 徽标'),
   hudSidebarEnabled: visibleSetting('hudSidebarEnabled', '在侧栏底部显示系统监控 HUD 徽标'),
+  notifyEnabled: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('启用桌面通知（默认关闭；需要浏览器/系统通知权限）'),
+  notifyQuietEnabled: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('启用桌面通知免打扰时段'),
+  notifyQuietStartHour: Schema.number()
+    .min(0)
+    .max(23)
+    .step(1)
+    .default(22)
+    .volatile()
+    .description('免打扰开始小时（本地时间，0–23）'),
+  notifyQuietEndHour: Schema.number()
+    .min(0)
+    .max(23)
+    .step(1)
+    .default(7)
+    .volatile()
+    .description('免打扰结束小时（本地时间，0–23；跨夜时段受支持）'),
 })
 
 export const name = 'system-monitor'
@@ -380,6 +402,16 @@ export async function apply(ctx, config = {}) {
       hud: {
         topbar: readBoolean(config, 'hudTopbarEnabled', true),
         sidebar: readBoolean(config, 'hudSidebarEnabled', true),
+      },
+      notifications: {
+        enabled: readBoolean(config, 'notifyEnabled', false),
+        quietEnabled: readBoolean(config, 'notifyQuietEnabled', false),
+        quietStartHour: normalizeBoundedInteger(
+          readSetting(config, 'notifyQuietStartHour', 22), 22, 0, 23,
+        ),
+        quietEndHour: normalizeBoundedInteger(
+          readSetting(config, 'notifyQuietEndHour', 7), 7, 0, 23,
+        ),
       },
       budget: {
         enabled: settings.budget.enabled,

@@ -367,6 +367,10 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.showProcesses.get(), true)
   assert.equal(parsed.hudTopbarEnabled.get(), true)
   assert.equal(parsed.hudSidebarEnabled.get(), true)
+  assert.equal(parsed.notifyEnabled.get(), false)
+  assert.equal(parsed.notifyQuietEnabled.get(), false)
+  assert.equal(parsed.notifyQuietStartHour.get(), 22)
+  assert.equal(parsed.notifyQuietEndHour.get(), 7)
   const configured = Config({ electricityPriceYuanPerKwh: 0.62 })
   assert.equal(configured.electricityPriceYuanPerKwh.get(), 0.62)
   const serialized = JSON.stringify(Config.toJSON())
@@ -915,6 +919,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     showEnergy: true,
     hudTopbarEnabled: true,
     hudSidebarEnabled: true,
+    notifyEnabled: false,
+    notifyQuietEnabled: false,
+    notifyQuietStartHour: 22,
+    notifyQuietEndHour: 7,
   }
   let settingsValues = { ...defaultSettings, electricityPriceYuanPerKwh: 0.62 }
   let settingsRevision = 1
@@ -1544,6 +1552,65 @@ test('client factory registers the Session panel section and matching zh/en dict
     hudNodes = harness.expand(harness.render(HeaderHud, { t }))
     assert.match(harness.collect(hudNodes).text.join(' '), /Critical: 2/)
 
+    const previousNotificationClass = globalThis.Notification
+    const deliveredNotifications = []
+    class TestNotification {
+      static permission = 'granted'
+      constructor(title, options) {
+        this.title = title
+        this.options = options
+        this.closed = false
+        deliveredNotifications.push(this)
+      }
+      close() { this.closed = true }
+    }
+    try {
+      globalThis.Notification = TestNotification
+      responseData.preferences.notifications = {
+        enabled: true,
+        quietEnabled: false,
+        quietStartHour: 0,
+        quietEndHour: 0,
+      }
+      harness.reset()
+      harness.render(HeaderHud, { t })
+      assert.equal(deliveredNotifications.length, 2)
+      assert.equal(deliveredNotifications[0].title, 'System monitor alert')
+      assert.match(deliveredNotifications[0].options.body, /GPU temperature is high/)
+
+      harness.reset()
+      harness.render(HeaderHud, { t })
+      assert.equal(deliveredNotifications.length, 2)
+      const openedBeforeNotificationClick = sidebarOpened.length
+      deliveredNotifications[0].onclick()
+      assert.equal(sidebarOpened.length, openedBeforeNotificationClick + 1)
+      assert.equal(deliveredNotifications[0].closed, true)
+
+      gpuTempAlert.id = 'gpu-temp-quiet-event'
+      gpuPowerAlert.id = 'gpu-power-quiet-event'
+      const currentHour = new Date().getHours()
+      responseData.preferences.notifications = {
+        enabled: true,
+        quietEnabled: true,
+        quietStartHour: currentHour,
+        quietEndHour: (currentHour + 1) % 24,
+      }
+      harness.reset()
+      harness.render(HeaderHud, { t })
+      assert.equal(deliveredNotifications.length, 2)
+      responseData.preferences.notifications = {
+        ...responseData.preferences.notifications,
+        quietEnabled: false,
+      }
+      harness.reset()
+      harness.render(HeaderHud, { t })
+      assert.equal(deliveredNotifications.length, 2)
+    } finally {
+      delete responseData.preferences.notifications
+      if (previousNotificationClass === undefined) delete globalThis.Notification
+      else globalThis.Notification = previousNotificationClass
+    }
+
     restartClient()
     const originalDateNow = Date.now
     const originalSetTimeout = globalThis.setTimeout
@@ -1972,6 +2039,31 @@ test('client factory registers the Session panel section and matching zh/en dict
     ))[0]
     assert.ok(diskQueueInput)
     diskQueueInput.props.onChange({ target: { value: '4' } })
+    const notifyToggle = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'notifyEnabled'
+    ))[0]
+    const quietToggle = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'notifyQuietEnabled'
+    ))[0]
+    assert.ok(notifyToggle)
+    assert.ok(quietToggle)
+    const previousNotification = globalThis.Notification
+    let notificationPermissionRequests = 0
+    try {
+      globalThis.Notification = class {
+        static permission = 'default'
+        static requestPermission() {
+          notificationPermissionRequests += 1
+          return Promise.resolve('granted')
+        }
+      }
+      notifyToggle.props.onChange({ target: { checked: true } })
+      assert.equal(notificationPermissionRequests, 1)
+      quietToggle.props.onChange({ target: { checked: true } })
+    } finally {
+      if (previousNotification === undefined) delete globalThis.Notification
+      else globalThis.Notification = previousNotification
+    }
 
     settingsTree = harness.render(settingsRegistration.component, settingsProps)
     settingsNodes = harness.expand(settingsTree)
@@ -2005,6 +2097,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.alertDiskSaturationEnabled, true)
     assert.equal(settingsValues.diskLatencyThresholdMs, 65)
     assert.equal(settingsValues.diskQueueThreshold, 4)
+    assert.equal(settingsValues.notifyEnabled, true)
+    assert.equal(settingsValues.notifyQuietEnabled, true)
+    assert.equal(settingsValues.notifyQuietStartHour, 22)
+    assert.equal(settingsValues.notifyQuietEndHour, 7)
     assert.equal(settingsMutations.length, 1)
     assert.match(settingsText, /Current: ¥0\.75 \/ kWh/)
     assert.match(settingsText, /Saved/)
@@ -2052,6 +2148,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.alertProcessEnabled, false)
     assert.equal(settingsValues.diskLatencyThresholdMs, 50)
     assert.equal(settingsValues.diskQueueThreshold, 2)
+    assert.equal(settingsValues.notifyEnabled, false)
+    assert.equal(settingsValues.notifyQuietEnabled, false)
     assert.match(settingsText, /Defaults restored/)
   } finally {
     harness.cleanup()
@@ -2182,6 +2280,12 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
   assert.equal(payload.preferences.thresholds.diskLatencyMs, 50)
   assert.equal(payload.preferences.thresholds.diskQueue, 2)
   assert.deepEqual(payload.preferences.hud, { topbar: true, sidebar: false })
+  assert.deepEqual(payload.preferences.notifications, {
+    enabled: false,
+    quietEnabled: false,
+    quietStartHour: 22,
+    quietEndHour: 7,
+  })
   assert.deepEqual(payload.preferences.budget, { enabled: true, limitYuan: 123.45 })
   assert.ok(payload.predictions && typeof payload.predictions === 'object')
   assert.ok(payload.predictions.disk && typeof payload.predictions.disk === 'object')

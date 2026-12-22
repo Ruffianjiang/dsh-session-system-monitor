@@ -38,6 +38,7 @@ Baseline recorded 2026-12-22:
 - Sampling is local and read-only. The plugin does not send telemetry or make external network requests.
 - No file-content scanning, no shell expansion, no arbitrary browser parameters; only fixed read-only sampling scripts and plugin-owned storage writes.
 - Default operation must not require administrator rights, ETW, event-log ingestion, or extra OS services. Any such feature is opt-in, documented and disabled by default.
+- Desktop notifications are off by default, use the existing browser Notification API only after an explicit permission request, add no helper process, and send nothing unless an enabled alert rule creates a new warning / critical event outside quiet hours.
 - New features that observe additional system data must expose an explicit enable switch and a clear unavailable state.
 - Dependencies require a license review before adding; retain third-party notices. The repository is licensed under MITNC-1.0 (`LicenseRef-MITNC-1.0`), a source-available license, not OSI open source.
 - Notifications, hardware health and per-process attribution are candidates only while they meet both this performance budget and the compliance boundary. If they cannot, they are documented as infeasible rather than silently running in the background.
