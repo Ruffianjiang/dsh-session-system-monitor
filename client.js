@@ -47,6 +47,8 @@ window.__ModuleLoader__.load({
       electricityPriceYuanPerKwh: DEFAULT_ELECTRICITY_PRICE,
       electricityBudgetEnabled: false,
       electricityBudgetYuan: 10,
+      electricityBudgetMonthly: true,
+      electricityBudgetStartDay: 1,
       samplingIntervalSeconds: 2,
       alertCpuEnabled: false,
       cpuThresholdPercent: HIGH_CPU,
@@ -246,7 +248,9 @@ window.__ModuleLoader__.load({
       energyPriceLine: '电价 {value} / kWh',
       energyCostSinceBoot: '自开机估算电费 {value}',
       energyCostSinceReset: '自上次重置估算电费 {value}',
-      energyBudgetLine: '累计电费预算：{value} / {budget}（{percent}%）',
+      energyBudgetLine: '电费预算：{value} / {budget}（{percent}%）',
+      energyBudgetCycleLine: '账期：{start} 起；下一账期从 {end} 开始',
+      energyBudgetCumulativeLine: '预算口径：自上次重置累计（跨重启保留）',
       powerTrendsTitle: '功耗 / 耗电趋势',
       powerTrendEnergy: '累计耗电',
       powerTrendTotal: '总功耗（CPU+GPU）',
@@ -297,7 +301,10 @@ window.__ModuleLoader__.load({
       settingsShowEnergy: '能耗 / 电费',
       settingsBudgetEnabled: '启用累计电费预算提醒',
       settingsBudgetLabel: '预算（元）',
-      settingsBudgetHint: '按当前显示的累计口径计算（自上次重置；未重置则自开机）：达到 80% 为注意，100% 为风险，低于 75% 后结束。它不是自然月账单；重置统计会重新开始这个预算口径。',
+      settingsBudgetHint: '默认按自然月账期累计：达到 80% 为注意，100% 为风险，低于 75% 后结束。账期用量在本地持久化，跨 DSH 重启保留；重置统计会把本账期已记用量归零。',
+      settingsBudgetMonthly: '按自然月账期计算',
+      settingsBudgetStartDay: '账期起始日（每月 1–28）',
+      settingsBudgetMonthlyHint: '关闭后使用自上次重置口径的累计电量；开启后按本地时间从每月起始日重新记账。切换口径或起始日会开始新的账期。',
       settingsHudTitle: 'HUD 徽标',
       settingsHudHint: '在会话顶栏或侧栏底部显示活动事件；默认只在注意或风险时出现，点击打开右侧系统监控。',
       settingsHudTopbar: '会话顶栏',
@@ -487,7 +494,9 @@ window.__ModuleLoader__.load({
       energyPriceLine: 'Electricity price {value} / kWh',
       energyCostSinceBoot: 'Estimated cost since boot {value}',
       energyCostSinceReset: 'Estimated cost since reset {value}',
-      energyBudgetLine: 'Cumulative electricity budget: {value} / {budget} ({percent}%)',
+      energyBudgetLine: 'Electricity budget: {value} / {budget} ({percent}%)',
+      energyBudgetCycleLine: 'Billing cycle: starts {start}; the next cycle starts {end}',
+      energyBudgetCumulativeLine: 'Budget basis: cumulative since last reset (persisted across restarts)',
       powerTrendsTitle: 'Power / energy trends',
       powerTrendEnergy: 'Cumulative energy',
       powerTrendTotal: 'Total power (CPU+GPU)',
@@ -538,7 +547,10 @@ window.__ModuleLoader__.load({
       settingsShowEnergy: 'Energy / cost',
       settingsBudgetEnabled: 'Enable cumulative electricity budget alerts',
       settingsBudgetLabel: 'Budget (CNY)',
-      settingsBudgetHint: 'Applies to the cumulative cost currently shown (since reset, or since boot before any reset): 80% warns, 100% is critical, and it ends below 75%. This is not a calendar-month bill; Reset stats restarts this budget basis.',
+      settingsBudgetHint: 'Defaults to a calendar-month billing cycle: 80% warns, 100% is critical, and it ends below 75%. Cycle usage is stored locally and survives DSH restarts; Reset stats zeroes the recorded usage for the current cycle.',
+      settingsBudgetMonthly: 'Use a calendar-month billing cycle',
+      settingsBudgetStartDay: 'Cycle start day (1–28 each month)',
+      settingsBudgetMonthlyHint: 'Off uses the cumulative energy basis since the last reset; on starts a new cycle on the configured local-time day each month. Changing the basis or start day starts a new cycle.',
       settingsHudTitle: 'HUD badges',
       settingsHudHint: 'Show active alerts in the conversation header or at the sidebar foot. Shown only for warning or critical alerts; click to open System monitor on the right.',
       settingsHudTopbar: 'Conversation header',
@@ -1492,6 +1504,15 @@ window.__ModuleLoader__.load({
       const date = new Date(timestamp)
       if (Number.isNaN(date.getTime())) return '—'
       return date.toLocaleString()
+    }
+
+    function formatBudgetDate(timestamp) {
+      if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return '—'
+      const date = new Date(timestamp)
+      if (Number.isNaN(date.getTime())) return '—'
+      const month = String(date.getMonth() + 1).padStart(2, '0')
+      const day = String(date.getDate()).padStart(2, '0')
+      return `${date.getFullYear()}-${month}-${day}`
     }
 
     function isFiniteNumber(value) {
@@ -2739,6 +2760,11 @@ window.__ModuleLoader__.load({
       const budgetPreferences = preferences.budget ?? {}
       const budgetEnabled = budgetPreferences.enabled === true
       const budgetYuan = finiteNumberOrNull(budgetPreferences.limitYuan)
+      const budgetLedger = data.budgetLedger ?? null
+      const budgetPeriodWh = finiteNumberOrNull(budgetLedger?.periodWh)
+      const budgetCost = budgetPeriodWh !== null
+        ? (budgetPeriodWh / 1000) * electricityPrice
+        : energyCost
       const energyMonitoringStartedAt = finiteNumberOrNull(energy.monitorStartedAt)
       const energyObservedMs = finiteNumberOrNull(energy.observedMs)
       const energyCpuBootAt = finiteNumberOrNull(energy.cpuBootAt)
@@ -3288,12 +3314,22 @@ window.__ModuleLoader__.load({
             }))
           }
         }
-        if (budgetEnabled && budgetYuan !== null && budgetYuan > 0 && energyCost !== null) {
+        if (budgetEnabled && budgetYuan !== null && budgetYuan > 0 && budgetCost !== null) {
           energyDetails.push(t('energyBudgetLine', {
-            value: formatCost(energyCost),
+            value: formatCost(budgetCost),
             budget: formatYuan(budgetYuan),
-            percent: Math.round((energyCost / budgetYuan) * 100),
+            percent: Math.round((budgetCost / budgetYuan) * 100),
           }))
+          if (budgetLedger?.mode === 'monthly'
+            && isFiniteNumber(budgetLedger.cycleStartAt)
+            && isFiniteNumber(budgetLedger.cycleEndAt)) {
+            energyDetails.push(t('energyBudgetCycleLine', {
+              start: formatBudgetDate(budgetLedger.cycleStartAt),
+              end: formatBudgetDate(budgetLedger.cycleEndAt),
+            }))
+          } else if (budgetLedger?.mode === 'cumulative') {
+            energyDetails.push(t('energyBudgetCumulativeLine'))
+          }
         }
         if (energyGpuSupported
           && isFiniteNumber(energy.gpuTotalDevices)
@@ -3488,6 +3524,8 @@ window.__ModuleLoader__.load({
         electricityPriceYuanPerKwh: text('electricityPriceYuanPerKwh'),
         electricityBudgetEnabled: bool('electricityBudgetEnabled'),
         electricityBudgetYuan: text('electricityBudgetYuan'),
+        electricityBudgetMonthly: bool('electricityBudgetMonthly'),
+        electricityBudgetStartDay: text('electricityBudgetStartDay'),
         samplingIntervalSeconds: text('samplingIntervalSeconds'),
         alertCpuEnabled: bool('alertCpuEnabled'),
         cpuThresholdPercent: text('cpuThresholdPercent'),
@@ -3539,6 +3577,7 @@ window.__ModuleLoader__.load({
       const processMemoryThreshold = parseBoundedNumber(draft.processMemoryThresholdPercent, 1, 100, 1)
       const processDuration = parseBoundedNumber(draft.processDurationSeconds, 30, 900)
       const budget = parseBoundedNumber(draft.electricityBudgetYuan, 0, 100000, 2)
+      const budgetStartDay = parseBoundedNumber(draft.electricityBudgetStartDay, 1, 28)
       const quietStart = parseBoundedNumber(draft.notifyQuietStartHour, 0, 23)
       const quietEnd = parseBoundedNumber(draft.notifyQuietEndHour, 0, 23)
       if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
@@ -3546,11 +3585,14 @@ window.__ModuleLoader__.load({
         || diskLatencyThreshold === null || diskQueueThreshold === null
         || gpuThreshold === null || gpuDuration === null
         || processCpuThreshold === null || processMemoryThreshold === null
-        || processDuration === null || budget === null || quietStart === null || quietEnd === null) return null
+        || processDuration === null || budget === null || quietStart === null || quietEnd === null
+        || budgetStartDay === null) return null
       return {
         electricityPriceYuanPerKwh: price,
         electricityBudgetEnabled: draft.electricityBudgetEnabled === true,
         electricityBudgetYuan: budget,
+        electricityBudgetMonthly: draft.electricityBudgetMonthly === true,
+        electricityBudgetStartDay: budgetStartDay,
         samplingIntervalSeconds: sampling,
         alertCpuEnabled: draft.alertCpuEnabled === true,
         cpuThresholdPercent: cpuThreshold,
@@ -3919,6 +3961,18 @@ window.__ModuleLoader__.load({
               100000,
               0.01,
             )),
+          h('div', { key: 'budgetMonthly', className: 'dsh-sysmonSettings__checks' },
+            displayToggle('electricityBudgetMonthly', 'settingsBudgetMonthly')),
+          h('div', { key: 'budgetStartDay' },
+            numberField(
+              'electricityBudgetStartDay',
+              t('settingsBudgetStartDay'),
+              t('settingsBudgetStartDay'),
+              1,
+              28,
+              1,
+            )),
+          h('p', { key: 'budgetMonthlyHint', className: 'dsh-sysmonSettings__hint' }, t('settingsBudgetMonthlyHint')),
         ]),
 
         settingsGroup('display', t('settingsGroupDisplay'), [

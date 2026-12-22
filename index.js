@@ -12,6 +12,12 @@ import { makeBudgetCondition } from './lib/budget.js'
 import { ProcessTracker } from './lib/process.js'
 import { buildDailyReport, REPORT_WINDOW_MS } from './lib/report.js'
 import { SystemMonitor } from './lib/monitor.js'
+import {
+  advanceBudgetLedger,
+  budgetLedgerView,
+  normalizeBudgetPeriod,
+  resetBudgetLedger,
+} from './lib/ledger.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
 const RESET_ROUTE = '/system-monitor/reset'
@@ -105,6 +111,17 @@ export const Config = Schema.object({
     .default(DEFAULT_ELECTRICITY_BUDGET_YUAN)
     .volatile()
     .description('累计电费预算（元）；默认 10'),
+  electricityBudgetMonthly: Schema.boolean()
+    .default(true)
+    .volatile()
+    .description('按自然月账期计算电费预算；关闭则使用自上次重置的累计口径'),
+  electricityBudgetStartDay: Schema.number()
+    .min(1)
+    .max(28)
+    .step(1)
+    .default(1)
+    .volatile()
+    .description('自然月账期的每月起始日（1–28）；默认 1'),
   samplingIntervalSeconds: Schema.number()
     .min(1)
     .max(60)
@@ -380,6 +397,10 @@ export async function apply(ctx, config = {}) {
         yuan: normalizeBudgetYuan(
           readSetting(config, 'electricityBudgetYuan', DEFAULT_ELECTRICITY_BUDGET_YUAN),
         ),
+        monthly: readBoolean(config, 'electricityBudgetMonthly', true),
+        startDay: normalizeBoundedInteger(
+          readSetting(config, 'electricityBudgetStartDay', 1), 1, 1, 28,
+        ),
       },
     }
   }
@@ -416,6 +437,8 @@ export async function apply(ctx, config = {}) {
       budget: {
         enabled: settings.budget.enabled,
         limitYuan: settings.budget.yuan,
+        monthly: settings.budget.monthly,
+        startDay: settings.budget.startDay,
       },
       thresholds: {
         cpu: settings.alerts.cpu.thresholdPercent,
@@ -436,6 +459,7 @@ export async function apply(ctx, config = {}) {
   let storageWarned = false
   let lastRawPersistAt = 0
   let lastUiActiveAt = Date.now()
+  let budgetLedger = null
   const warnStorage = error => {
     if (storageWarned) return
     storageWarned = true
@@ -491,6 +515,8 @@ export async function apply(ctx, config = {}) {
       const events = []
       for (const [, event] of domain.table('events').entries()) events.push(event)
       alerts.restoreEvents(events)
+      const storedLedger = domain.table('budget').get('ledger')
+      if (storedLedger && typeof storedLedger === 'object') budgetLedger = storedLedger
     } catch (error) {
       if (domain !== null) {
         const handle = domain
@@ -517,6 +543,19 @@ export async function apply(ctx, config = {}) {
     onSample: snapshot => {
       const added = history.add(snapshot)
       if (added === null) return
+      const settings = readSettings()
+      const previousLedger = budgetLedger
+      budgetLedger = advanceBudgetLedger(budgetLedger, {
+        nowMs: snapshot.ts,
+        combinedWh: snapshot.energy?.combinedSinceBootWh,
+        period: settings.budget.monthly ? 'monthly' : 'cumulative',
+        startDay: settings.budget.startDay,
+      })
+      const ledgerChanged = budgetLedger !== null && (
+        previousLedger === null
+        || previousLedger.cycleKey !== budgetLedger.cycleKey
+        || previousLedger.mode !== budgetLedger.mode
+      )
       const expiredKeys = history.drainExpiredMinuteKeys()
       if (domain !== null) {
         const minuteTable = domain.table('minutes')
@@ -527,21 +566,27 @@ export async function apply(ctx, config = {}) {
         if (expiredKeys.length > 0) {
           void minuteTable.deleteMany(expiredKeys.map(key => `m_${key}`)).catch(warnStorage)
         }
-        if (snapshot.ts - lastRawPersistAt >= RAW_PERSIST_INTERVAL_MS) {
+        const rawDue = snapshot.ts - lastRawPersistAt >= RAW_PERSIST_INTERVAL_MS
+        if (rawDue) {
           lastRawPersistAt = snapshot.ts
           const rawTable = domain.table('raw')
           void rawTable.put('ring', {
             savedAt: snapshot.ts,
             samples: history.rawSamples().slice(),
           }).catch(warnStorage)
+          if (budgetLedger !== null && settings.budget.enabled) {
+            void domain.table('budget').put('ledger', budgetLedger).catch(warnStorage)
+          }
+        } else if (ledgerChanged && budgetLedger !== null && settings.budget.enabled) {
+          void domain.table('budget').put('ledger', budgetLedger).catch(warnStorage)
         }
       }
-      const settings = readSettings()
       const extraConditions = processTracker.observe(snapshot, settings)
       const budgetCondition = makeBudgetCondition(snapshot, {
         enabled: settings.budget.enabled,
         budgetYuan: settings.budget.yuan,
         priceYuanPerKwh: readElectricityPrice(),
+        energyWh: budgetLedger === null ? null : budgetLedger.periodWh,
       })
       if (budgetCondition !== null) extraConditions.push(budgetCondition)
       alerts.evaluate(snapshot, extraConditions)
@@ -586,6 +631,7 @@ export async function apply(ctx, config = {}) {
           predictions: analyzeForecasts(history, {
             memoryThresholdPercent: settings.alerts.memory.thresholdPercent,
           }),
+          budgetLedger: budgetLedgerView(budgetLedger),
         })
       } catch (error) {
         console.warn('[system-monitor] snapshot failed:', error)
@@ -683,6 +729,13 @@ export async function apply(ctx, config = {}) {
       }
       try {
         const result = monitor.resetStatistics()
+        const settings = readSettings()
+        budgetLedger = resetBudgetLedger(budgetLedger, {
+          nowMs: result.resetAt,
+          combinedWh: monitor.latest?.energy?.combinedSinceBootWh,
+          period: settings.budget.monthly ? 'monthly' : 'cumulative',
+          startDay: settings.budget.startDay,
+        })
         processTracker.clear()
         lastRawPersistAt = 0
         history.clear()
@@ -694,6 +747,9 @@ export async function apply(ctx, config = {}) {
           const rawKeys = [...rawTable.keys()]
           if (rawKeys.length > 0) {
             void rawTable.deleteMany(rawKeys).catch(warnStorage)
+          }
+          if (budgetLedger !== null) {
+            void domain.table('budget').put('ledger', budgetLedger).catch(warnStorage)
           }
         }
         sendJson(response, 200, { ok: true, resetAt: result.resetAt })

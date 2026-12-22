@@ -41,6 +41,13 @@ import {
 } from '../lib/history.js'
 import { analyzeForecasts, MIN_FORECAST_SPAN_MS } from '../lib/forecast.js'
 import { makeBudgetCondition } from '../lib/budget.js'
+import {
+  advanceBudgetLedger,
+  billingCycleFor,
+  budgetLedgerView,
+  normalizeBudgetStartDay,
+  resetBudgetLedger,
+} from '../lib/ledger.js'
 import { ProcessTracker } from '../lib/process.js'
 import { buildDailyReport, REPORT_WINDOW_MS } from '../lib/report.js'
 
@@ -307,7 +314,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/ledger.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -344,6 +351,8 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.electricityPriceYuanPerKwh.get(), 0.5)
   assert.equal(parsed.electricityBudgetEnabled.get(), false)
   assert.equal(parsed.electricityBudgetYuan.get(), 10)
+  assert.equal(parsed.electricityBudgetMonthly.get(), true)
+  assert.equal(parsed.electricityBudgetStartDay.get(), 1)
   assert.equal(parsed.samplingIntervalSeconds.get(), 2)
   assert.equal(parsed.alertCpuEnabled.get(), false)
   assert.equal(parsed.cpuThresholdPercent.get(), 85)
@@ -653,6 +662,65 @@ test('budget condition warns at 80%, escalates at 100%, and ends below 75%', () 
   assert.equal(alerts.snapshot().activeCount, 0)
   assert.equal(alerts.recentEvents().filter(event => event.ruleId === 'electricityBudget').length, 1)
   assert.equal(makeBudgetCondition(atCost(9, 4), { enabled: false, budgetYuan: 10, priceYuanPerKwh: 1 }), null)
+  assert.equal(makeBudgetCondition(atCost(9, 4), {
+    enabled: true,
+    budgetYuan: 10,
+    priceYuanPerKwh: 1,
+    energyWh: null,
+  }), null)
+  assert.equal(makeBudgetCondition(atCost(9, 4), {
+    enabled: true,
+    budgetYuan: 10,
+    priceYuanPerKwh: 1,
+    energyWh: 2000,
+  }).value, 2)
+})
+
+test('budget ledger rolls billing cycles, accumulates counters, and serializes safely', () => {
+  const startDay = 5
+  assert.equal(normalizeBudgetStartDay(0), 1)
+  assert.equal(normalizeBudgetStartDay(28), 28)
+  assert.equal(normalizeBudgetStartDay(29), 1)
+  const mid = new Date(2026, 11, 20, 12).getTime()
+  const cycle = billingCycleFor(mid, startDay)
+  assert.equal(new Date(cycle.startAt).getDate(), 5)
+  assert.equal(new Date(cycle.startAt).getHours(), 0)
+  assert.equal(new Date(cycle.endAt).getDate(), 5)
+  assert.equal(new Date(cycle.endAt).getHours(), 0)
+  assert.equal(new Date(billingCycleFor(new Date(2026, 11, 4, 12).getTime(), startDay).startAt).getMonth(), 10)
+
+  let ledger = advanceBudgetLedger(null, { nowMs: mid, combinedWh: 100, period: 'monthly', startDay })
+  assert.equal(ledger.periodWh, 0)
+  assert.equal(ledger.lastCounterWh, 100)
+  ledger = advanceBudgetLedger(ledger, { nowMs: mid + 2000, combinedWh: 105, period: 'monthly', startDay })
+  assert.equal(ledger.periodWh, 5)
+  ledger = advanceBudgetLedger(ledger, { nowMs: mid + 4000, combinedWh: 105, period: 'monthly', startDay })
+  assert.equal(ledger.periodWh, 5)
+  ledger = advanceBudgetLedger(ledger, { nowMs: mid + 6000, combinedWh: 3, period: 'monthly', startDay })
+  assert.equal(ledger.periodWh, 8)
+  const nextStart = cycle.endAt + 1000
+  ledger = advanceBudgetLedger(ledger, { nowMs: nextStart, combinedWh: 4, period: 'monthly', startDay })
+  assert.equal(ledger.periodWh, 0)
+  assert.equal(ledger.cycleStartAt, billingCycleFor(nextStart, startDay).startAt)
+  const restored = advanceBudgetLedger(JSON.parse(JSON.stringify(ledger)), {
+    nowMs: nextStart + 500,
+    combinedWh: 6,
+    period: 'monthly',
+    startDay,
+  })
+  assert.equal(restored.periodWh, 2)
+  assert.equal(restored.lastCounterWh, 6)
+  const reset = resetBudgetLedger(ledger, { nowMs: nextStart + 1000, combinedWh: 4, period: 'monthly', startDay })
+  assert.equal(reset.periodWh, 0)
+  assert.equal(reset.cycleStartAt, ledger.cycleStartAt)
+  assert.equal(reset.resetAt, nextStart + 1000)
+  const view = budgetLedgerView(reset)
+  assert.equal(view.lastCounterWh, undefined)
+  assert.equal(view.mode, 'monthly')
+  assert.equal(view.periodWh, 0)
+  const cumulative = advanceBudgetLedger(null, { nowMs: mid, combinedWh: 50, period: 'cumulative' })
+  assert.equal(cumulative.mode, 'cumulative')
+  assert.equal(cumulative.cycleEndAt, null)
 })
 
 test('buildDailyReport summarizes rolling 24h samples and events', () => {
@@ -891,6 +959,8 @@ test('client factory registers the Session panel section and matching zh/en dict
     electricityPriceYuanPerKwh: 0.5,
     electricityBudgetEnabled: false,
     electricityBudgetYuan: 10,
+    electricityBudgetMonthly: true,
+    electricityBudgetStartDay: 1,
     samplingIntervalSeconds: 2,
     alertCpuEnabled: false,
     cpuThresholdPercent: 85,
@@ -1358,7 +1428,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.match(openedText, /CPU\+GPU combined 7\.55 kWh/)
     assert.match(openedText, /Electricity price ¥0\.62 \/ kWh/)
     assert.match(openedText, /Estimated cost since boot ¥4\.68/)
-    assert.match(openedText, /Cumulative electricity budget: ¥4\.68 \/ ¥10\.00 \(47%\)/)
+    assert.match(openedText, /Electricity budget: ¥4\.68 \/ ¥10\.00 \(47%\)/)
     assert.match(openedText, /Monitoring started .* · 1h 0m 0s elapsed/)
     assert.match(openedText, /System booted around .*; CPU energy counts from boot/)
     assert.match(openedText, /GPU energy counts from driver load/)
@@ -2286,7 +2356,12 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
     quietStartHour: 22,
     quietEndHour: 7,
   })
-  assert.deepEqual(payload.preferences.budget, { enabled: true, limitYuan: 123.45 })
+  assert.deepEqual(payload.preferences.budget, {
+    enabled: true,
+    limitYuan: 123.45,
+    monthly: true,
+    startDay: 1,
+  })
   assert.ok(payload.predictions && typeof payload.predictions === 'object')
   assert.ok(payload.predictions.disk && typeof payload.predictions.disk === 'object')
   assert.ok(['collecting', 'stable', 'forecast'].includes(payload.predictions.memory.state))
