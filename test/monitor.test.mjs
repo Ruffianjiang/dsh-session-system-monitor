@@ -300,7 +300,7 @@ test('Linux /proc/net/route selects the lowest-metric IPv4 default route', () =>
 test('package metadata and referenced local assets are present', () => {
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
   assert.equal(pkg.name, 'dsh-session-system-monitor')
-  assert.equal(pkg.version, '1.8.2')
+  assert.equal(pkg.version, '1.9.0')
   assert.equal(pkg.private, undefined)
   assert.equal(pkg.license, 'SEE LICENSE IN LICENSE')
   assert.ok(pkg.files.includes('README.en.md'))

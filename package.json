@@ -1,8 +1,8 @@
 {
   "name": "dsh-session-system-monitor",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "type": "module",
-  "description": "System monitor section for the DeepSeek Harness Session panel: live CPU, memory, disks, GPU, network, top processes, CPU+GPU energy, 24h history, daily reports with CSV/JSON export, HUD badges, snoozing, and forecasts; alert rules are opt-in and off by default.",
+  "description": "System monitor section for the DeepSeek Harness Session panel: adaptive low-overhead sampling, live CPU/memory/disks/GPU/network, Top processes, CPU+GPU energy, history and forecasts, opt-in alerts with templates/schedules/notifications, monthly electricity ledger, HUD badges, metrics CSV, and Japanese UI.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Ruffianjiang",
   "homepage": "https://github.com/Ruffianjiang/dsh-session-system-monitor#readme",

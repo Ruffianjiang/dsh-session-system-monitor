@@ -3,24 +3,38 @@ param(
   [int]$SampleSeconds = 30,
   [double]$MaxCpuPercent = 6,
   [double]$MaxRssMB = 190,
-  [double]$MaxWriteMBPerHour = 12
+  [double]$MaxWriteMBPerHour = 12,
+  [int]$HelperPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
 if ($WarmupSeconds -lt 0 -or $SampleSeconds -lt 5) { throw 'Use WarmupSeconds >= 0 and SampleSeconds >= 5.' }
 
 function Find-MonitorHelper {
+  if ($HelperPid -gt 0) {
+    $explicit = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $HelperPid)
+    if ($null -eq $explicit) { throw "Helper PID $HelperPid was not found." }
+    if ($explicit.Name -ne 'powershell.exe' -or $explicit.CommandLine -notmatch '-EncodedCommand') {
+      throw "Helper PID $HelperPid is not the encoded PowerShell monitor helper."
+    }
+    return $explicit
+  }
   $candidates = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
     $_.CommandLine -match '-EncodedCommand\s+(\S+)'
   }
+  $foundHelpers = @()
   foreach ($candidate in $candidates) {
-    if ($candidate.CommandLine -notmatch '-EncodedCommand\s+(\S+)') { continue }
     try {
+      $candidate.CommandLine -match '-EncodedCommand\s+(\S+)' | Out-Null
       $decoded = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1]))
-      if ($decoded -match 'Get-NetAdapterStatistics' -and $decoded -match 'DshNvmlEnergy') { return $candidate }
+      if ($decoded -match 'Get-NetAdapterStatistics' -and $decoded -match 'DshNvmlEnergy') {
+        $parent = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $candidate.ParentProcessId)
+        if ($parent -and $parent.Name -match 'DeepSeek Harness') { $foundHelpers += $candidate }
+      }
     } catch {}
   }
-  return $null
+  if ($foundHelpers.Count -eq 0) { return $null }
+  return $foundHelpers | Sort-Object CreationDate | Select-Object -First 1
 }
 
 if ($WarmupSeconds -gt 0) { Start-Sleep -Seconds $WarmupSeconds }
@@ -32,6 +46,12 @@ $cpuBefore = [double]$before.UserModeTime + [double]$before.KernelModeTime
 $startedAt = Get-Date
 Start-Sleep -Seconds $SampleSeconds
 $after = Get-CimInstance Win32_Process -Filter ("ProcessId={0}" -f $helper.ProcessId)
+if ($null -eq $after) {
+  throw 'The monitor helper exited during the sample (possibly a reload or restart). Re-run after it stabilizes; no result is reported.'
+}
+if ($after.CreationDate -ne $before.CreationDate) {
+  throw 'The monitor helper PID was reused during the sample; no result is reported.'
+}
 $cpuAfter = [double]$after.UserModeTime + [double]$after.KernelModeTime
 $elapsed = ((Get-Date) - $startedAt).TotalSeconds
 
