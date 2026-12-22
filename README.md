@@ -22,6 +22,7 @@ A System monitor section for the DeepSeek Harness Session panel, showing live CP
 - 默认每 2 秒自动刷新，带加载、不可用与数据过期提示；采样间隔可在设置中改为 1–60 秒
 - CPU / 内存 / 磁盘 / GPU / 网络每项带趋势 sparkline；展开后可切换 `60 秒 / 5 分钟 / 15 分钟 / 1 小时 / 6 小时 / 24 小时`，并显示趋势平均值、最低值和峰值。6 小时按 5 分钟、24 小时按小时汇总，最多保留约 24 小时分钟样本
 - **指标 CSV 导出**：按当前趋势范围导出全部本地样本的原始数值 CSV（ISO 时间、CPU / 内存 / 内存压力、GPU、网络、CPU / GPU / 总功耗、能量、各盘使用率与可用空间、每 GPU 使用率列）；无样本时按钮禁用；不重新采样，也不上传
+- **高风险能力评估**：v1.9 不实现进程级网络 / GPU 归因或 SMART 硬件健康；无特权的候选查询耗时过高、缺少真实每进程利用率或详细健康数据。见 [风险评估](RISK-ASSESSMENT.md)
 - 能耗展开后有 4 条趋势：累计耗电、CPU+GPU 总功耗、CPU 实时功耗、GPU 实时功耗；都带平均值和峰值，并跟随所选时间范围
 - **阈值事件默认全部关闭**：CPU 持续高占用、内存压力、GPU 持续高占用、磁盘空间、Windows 磁盘延迟 / 队列饱和、GPU 温度 / 功耗保护和进程持续占用都要在设置中逐项勾选后才会生成提醒；默认不报告警、不显示 HUD。事件记录开始、结束、持续时长、当前值与峰值，最近 7 天保存在本机
 - **提醒模板与日程**：设置中可套用“宽松 / 均衡 / 严格”阈值模板，只修改阈值与持续时间，不会自动启用规则。还可启用本地时间日程（支持跨夜和“仅工作日”）；日程外不生成提醒并结束活动事件，重新进入日程时按现有历史窗口重新评估。日程外且界面失焦时，与无活动规则一样可降低采样
@@ -321,4 +322,4 @@ node --test test/monitor.test.mjs
 
 这是 [MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/the-shop/mitnc)：对除 Anthropic, PBC 及其关联方之外的所有人提供 MIT 风格的宽松许可；Anthropic / Claude 不获得任何访问或使用权。它是 source-available 许可，不是 OSI 开源许可。第三方组件仍遵循各自的许可。许可变更前已分发的版本仍适用当时的许可。
 
-[English README](README.en.md) · [安全策略](SECURITY.md) · [English security policy](SECURITY.en.md) · [性能与合规门禁](PERFORMANCE.md)
+[English README](README.en.md) · [安全策略](SECURITY.md) · [English security policy](SECURITY.en.md) · [性能与合规门禁](PERFORMANCE.md) · [高风险能力评估](RISK-ASSESSMENT.md)

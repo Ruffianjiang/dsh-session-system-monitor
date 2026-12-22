@@ -306,6 +306,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.ok(pkg.files.includes('README.en.md'))
   assert.ok(pkg.files.includes('SECURITY.en.md'))
   assert.ok(pkg.files.includes('PERFORMANCE.md'))
+  assert.ok(pkg.files.includes('RISK-ASSESSMENT.md'))
   assert.ok(pkg.files.includes('scripts'))
   assert.equal(pkg.author, 'Ruffianjiang')
   assert.equal(pkg.repository.url, 'git+https://github.com/Ruffianjiang/dsh-session-system-monitor.git')
@@ -315,7 +316,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/ledger.js', 'lib/schedule.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/ledger.js', 'lib/schedule.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'RISK-ASSESSMENT.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')

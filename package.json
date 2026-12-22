@@ -47,6 +47,7 @@
     "SECURITY.md",
     "SECURITY.en.md",
     "PERFORMANCE.md",
+    "RISK-ASSESSMENT.md",
     "LICENSE"
   ],
   "engines": {
