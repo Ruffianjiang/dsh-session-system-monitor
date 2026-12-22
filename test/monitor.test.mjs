@@ -48,6 +48,7 @@ import {
   normalizeBudgetStartDay,
   resetBudgetLedger,
 } from '../lib/ledger.js'
+import { isAlertScheduleActive } from '../lib/schedule.js'
 import { ProcessTracker } from '../lib/process.js'
 import { buildDailyReport, REPORT_WINDOW_MS } from '../lib/report.js'
 
@@ -314,7 +315,7 @@ test('package metadata and referenced local assets are present', () => {
   assert.equal(pkg.dependencies.zod, '4.6.6')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.dsh.client.platform, 'web')
-  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/ledger.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
+  for (const key of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/en.json', 'locale/zh.json', 'lib/monitor.js', 'lib/history.js', 'lib/forecast.js', 'lib/process.js', 'lib/budget.js', 'lib/ledger.js', 'lib/schedule.js', 'lib/report.js', 'README.md', 'README.en.md', 'SECURITY.md', 'SECURITY.en.md', 'PERFORMANCE.md', 'scripts/measure-v19-performance.ps1', 'LICENSE', '.gitignore']) {
     assert.equal(existsSync(path.join(root, key)), true, `${key} must exist`)
   }
   const icon = readFileSync(path.join(root, 'icon.svg'), 'utf8')
@@ -380,6 +381,10 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.equal(parsed.notifyQuietEnabled.get(), false)
   assert.equal(parsed.notifyQuietStartHour.get(), 22)
   assert.equal(parsed.notifyQuietEndHour.get(), 7)
+  assert.equal(parsed.alertScheduleEnabled.get(), false)
+  assert.equal(parsed.alertScheduleStartHour.get(), 9)
+  assert.equal(parsed.alertScheduleEndHour.get(), 18)
+  assert.equal(parsed.alertScheduleWeekdaysOnly.get(), false)
   const configured = Config({ electricityPriceYuanPerKwh: 0.62 })
   assert.equal(configured.electricityPriceYuanPerKwh.get(), 0.62)
   const serialized = JSON.stringify(Config.toJSON())
@@ -469,6 +474,23 @@ function makeAlertEvent(ruleId, overrides = {}) {
     ...overrides,
   }
 }
+
+test('alert schedules support local windows, overnight ranges, and weekdays only', () => {
+  const monday = new Date(2023, 0, 2, 10).getTime()
+  assert.equal(new Date(monday).getDay(), 1)
+  assert.equal(isAlertScheduleActive({ enabled: false }, monday), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 9, endHour: 18 }, monday), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 9, endHour: 18 }, new Date(2023, 0, 2, 18).getTime()), false)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 22, endHour: 6 }, new Date(2023, 0, 2, 23).getTime()), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 22, endHour: 6 }, new Date(2023, 0, 2, 5).getTime()), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 22, endHour: 6 }, new Date(2023, 0, 2, 12).getTime()), false)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 9, endHour: 9 }, new Date(2023, 0, 2, 3).getTime()), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 9, endHour: 18, weekdaysOnly: true }, monday), true)
+  assert.equal(isAlertScheduleActive({ enabled: true, startHour: 9, endHour: 18, weekdaysOnly: true }, new Date(2023, 0, 7, 10).getTime()), false)
+  const enabled = { alerts: { cpu: { enabled: true } }, schedule: { enabled: true, startHour: 9, endHour: 18 } }
+  assert.equal(hasEnabledAlertRules(enabled, monday), true)
+  assert.equal(hasEnabledAlertRules(enabled, new Date(2023, 0, 2, 20).getTime()), false)
+})
 
 test('MonitorHistory keeps 5m/15m raw windows and a one-hour minute series', () => {
   const base = 1_800_000_000_000
@@ -993,6 +1015,10 @@ test('client factory registers the Session panel section and matching zh/en dict
     notifyQuietEnabled: false,
     notifyQuietStartHour: 22,
     notifyQuietEndHour: 7,
+    alertScheduleEnabled: false,
+    alertScheduleStartHour: 9,
+    alertScheduleEndHour: 18,
+    alertScheduleWeekdaysOnly: false,
   }
   let settingsValues = { ...defaultSettings, electricityPriceYuanPerKwh: 0.62 }
   let settingsRevision = 1
@@ -2030,7 +2056,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     const alertRuleChecks = collectNodes(settingsNodes, node => (
       node.type === 'input' && /^alert[A-Za-z]+Enabled$/.test(String(node.props['data-field'] ?? ''))
     ))
-    assert.equal(alertRuleChecks.length, 6)
+    assert.equal(alertRuleChecks.length, 7)
     assert.ok(alertRuleChecks.every(input => input.props.checked === false))
     assert.match(settingsText, /Current: ¥0\.62 \/ kWh/)
     assert.equal(collectNodes(settingsNodes, node => (
@@ -2221,6 +2247,22 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.equal(settingsValues.notifyEnabled, false)
     assert.equal(settingsValues.notifyQuietEnabled, false)
     assert.match(settingsText, /Defaults restored/)
+    settingsTree = harness.render(settingsRegistration.component, settingsProps)
+    settingsNodes = harness.expand(settingsTree)
+    const relaxedTemplate = collectNodes(settingsNodes, node => (
+      node.type === 'button' && node.props['data-template'] === 'relaxed'
+    ))[0]
+    assert.ok(relaxedTemplate)
+    relaxedTemplate.props.onClick()
+    settingsNodes = harness.expand(harness.render(settingsRegistration.component, settingsProps))
+    const templateCpuInput = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'cpuThresholdPercent'
+    ))[0]
+    const templateCpuToggle = collectNodes(settingsNodes, node => (
+      node.type === 'input' && node.props['data-field'] === 'alertCpuEnabled'
+    ))[0]
+    assert.equal(templateCpuInput.props.value, '90')
+    assert.equal(templateCpuToggle.props.checked, false)
   } finally {
     harness.cleanup()
     if (previousFetch === undefined) delete globalThis.fetch
@@ -2355,6 +2397,12 @@ test('host snapshot and reset routes are owner-only and reset starts a new energ
     quietEnabled: false,
     quietStartHour: 22,
     quietEndHour: 7,
+  })
+  assert.deepEqual(payload.preferences.schedule, {
+    enabled: false,
+    startHour: 9,
+    endHour: 18,
+    weekdaysOnly: false,
   })
   assert.deepEqual(payload.preferences.budget, {
     enabled: true,

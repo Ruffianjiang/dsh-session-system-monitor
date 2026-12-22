@@ -18,6 +18,7 @@ import {
   normalizeBudgetPeriod,
   resetBudgetLedger,
 } from './lib/ledger.js'
+import { isAlertScheduleActive } from './lib/schedule.js'
 
 const SNAPSHOT_ROUTE = '/system-monitor/snapshot'
 const RESET_ROUTE = '/system-monitor/reset'
@@ -34,7 +35,8 @@ const MAX_THRESHOLD_PERCENT = 100
 const MIN_DURATION_SECONDS = 30
 const MAX_DURATION_SECONDS = 900
 
-export function hasEnabledAlertRules(settings) {
+export function hasEnabledAlertRules(settings, nowMs = Date.now()) {
+  if (!isAlertScheduleActive(settings?.schedule, nowMs)) return false
   if (settings?.budget?.enabled === true) return true
   return Object.values(settings?.alerts ?? {}).some(rule => rule?.enabled === true)
 }
@@ -237,6 +239,28 @@ export const Config = Schema.object({
     .default(DEFAULT_ALERT_SETTINGS.alerts.process.durationSeconds)
     .volatile()
     .description('同一进程持续留在 Top 3 并超过阈值的秒数；默认 300'),
+  alertScheduleEnabled: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('启用提醒规则的时间日程（仅日程内评估和生成提醒）'),
+  alertScheduleStartHour: Schema.number()
+    .min(0)
+    .max(23)
+    .step(1)
+    .default(9)
+    .volatile()
+    .description('提醒日程开始小时（本地时间，0–23）'),
+  alertScheduleEndHour: Schema.number()
+    .min(0)
+    .max(23)
+    .step(1)
+    .default(18)
+    .volatile()
+    .description('提醒日程结束小时（本地时间，0–23；支持跨夜）'),
+  alertScheduleWeekdaysOnly: Schema.boolean()
+    .default(false)
+    .volatile()
+    .description('提醒日程仅在工作日（周一至周五）生效'),
   showCpu: visibleSetting('showCpu', '显示 CPU 指标'),
   showMemory: visibleSetting('showMemory', '显示内存指标'),
   showDisks: visibleSetting('showDisks', '显示磁盘指标'),
@@ -392,6 +416,16 @@ export async function apply(ctx, config = {}) {
           ),
         },
       },
+      schedule: {
+        enabled: readBoolean(config, 'alertScheduleEnabled', false),
+        startHour: normalizeBoundedInteger(
+          readSetting(config, 'alertScheduleStartHour', 9), 9, 0, 23,
+        ),
+        endHour: normalizeBoundedInteger(
+          readSetting(config, 'alertScheduleEndHour', 18), 18, 0, 23,
+        ),
+        weekdaysOnly: readBoolean(config, 'alertScheduleWeekdaysOnly', false),
+      },
       budget: {
         enabled: readBoolean(config, 'electricityBudgetEnabled', false),
         yuan: normalizeBudgetYuan(
@@ -434,6 +468,12 @@ export async function apply(ctx, config = {}) {
           readSetting(config, 'notifyQuietEndHour', 7), 7, 0, 23,
         ),
       },
+      schedule: {
+        enabled: settings.schedule.enabled,
+        startHour: settings.schedule.startHour,
+        endHour: settings.schedule.endHour,
+        weekdaysOnly: settings.schedule.weekdaysOnly,
+      },
       budget: {
         enabled: settings.budget.enabled,
         limitYuan: settings.budget.yuan,
@@ -465,9 +505,22 @@ export async function apply(ctx, config = {}) {
     storageWarned = true
     console.warn('[system-monitor] history storage write failed:', error?.message ?? error)
   }
+  const readAlertSettings = () => {
+    const settings = readSettings()
+    if (isAlertScheduleActive(settings.schedule, Date.now())) return settings
+    const disabledAlerts = Object.fromEntries(
+      Object.entries(settings.alerts).map(([key, rule]) => [key, { ...rule, enabled: false }]),
+    )
+    return {
+      ...settings,
+      alerts: disabledAlerts,
+      budget: { ...settings.budget, enabled: false },
+    }
+  }
+
   const alerts = new AlertEngine({
     history,
-    getSettings: readSettings,
+    getSettings: readAlertSettings,
     onChange: event => {
       if (domain === null) return
       const table = domain.table('events')
@@ -581,13 +634,19 @@ export async function apply(ctx, config = {}) {
           void domain.table('budget').put('ledger', budgetLedger).catch(warnStorage)
         }
       }
-      const extraConditions = processTracker.observe(snapshot, settings)
-      const budgetCondition = makeBudgetCondition(snapshot, {
-        enabled: settings.budget.enabled,
-        budgetYuan: settings.budget.yuan,
-        priceYuanPerKwh: readElectricityPrice(),
-        energyWh: budgetLedger === null ? null : budgetLedger.periodWh,
-      })
+      const scheduleActive = isAlertScheduleActive(settings.schedule, snapshot.ts)
+      const extraConditions = scheduleActive
+        ? processTracker.observe(snapshot, settings)
+        : []
+      if (!scheduleActive) processTracker.clear()
+      const budgetCondition = scheduleActive
+        ? makeBudgetCondition(snapshot, {
+          enabled: settings.budget.enabled,
+          budgetYuan: settings.budget.yuan,
+          priceYuanPerKwh: readElectricityPrice(),
+          energyWh: budgetLedger === null ? null : budgetLedger.periodWh,
+        })
+        : null
       if (budgetCondition !== null) extraConditions.push(budgetCondition)
       alerts.evaluate(snapshot, extraConditions)
     },

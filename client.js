@@ -68,6 +68,10 @@ window.__ModuleLoader__.load({
       processCpuThresholdPercent: 25,
       processMemoryThresholdPercent: 20,
       processDurationSeconds: 300,
+      alertScheduleEnabled: false,
+      alertScheduleStartHour: 9,
+      alertScheduleEndHour: 18,
+      alertScheduleWeekdaysOnly: false,
       showCpu: true,
       showMemory: true,
       showDisks: true,
@@ -82,6 +86,41 @@ window.__ModuleLoader__.load({
       notifyQuietStartHour: 22,
       notifyQuietEndHour: 7,
     })
+    const ALERT_TEMPLATES = Object.freeze([
+      {
+        id: 'relaxed',
+        labelKey: 'settingsTemplateRelaxed',
+        values: {
+          cpuThresholdPercent: 90, cpuDurationSeconds: 600,
+          memoryPressureThresholdPercent: 90, memoryDurationSeconds: 600,
+          diskThresholdPercent: 95, diskLatencyThresholdMs: 80, diskQueueThreshold: 4,
+          gpuThresholdPercent: 95, gpuDurationSeconds: 600,
+          processCpuThresholdPercent: 35, processMemoryThresholdPercent: 30, processDurationSeconds: 600,
+        },
+      },
+      {
+        id: 'balanced',
+        labelKey: 'settingsTemplateBalanced',
+        values: {
+          cpuThresholdPercent: 85, cpuDurationSeconds: 300,
+          memoryPressureThresholdPercent: 85, memoryDurationSeconds: 300,
+          diskThresholdPercent: 90, diskLatencyThresholdMs: 50, diskQueueThreshold: 2,
+          gpuThresholdPercent: 90, gpuDurationSeconds: 300,
+          processCpuThresholdPercent: 25, processMemoryThresholdPercent: 20, processDurationSeconds: 300,
+        },
+      },
+      {
+        id: 'strict',
+        labelKey: 'settingsTemplateStrict',
+        values: {
+          cpuThresholdPercent: 75, cpuDurationSeconds: 120,
+          memoryPressureThresholdPercent: 75, memoryDurationSeconds: 120,
+          diskThresholdPercent: 80, diskLatencyThresholdMs: 25, diskQueueThreshold: 1,
+          gpuThresholdPercent: 80, gpuDurationSeconds: 120,
+          processCpuThresholdPercent: 15, processMemoryThresholdPercent: 10, processDurationSeconds: 120,
+        },
+      },
+    ])
     const SAMPLING_INTERVALS = [2, 5, 10, 30]
 
     const zh = {
@@ -280,6 +319,17 @@ window.__ModuleLoader__.load({
       settingsSamplingHint: '默认 2 秒。修改后，历史和提醒按新的采样间隔继续积累。',
       settingsAlertsTitle: '提醒阈值',
       settingsAlertsHint: '以下提醒规则默认全部关闭；请只勾选需要的事件。CPU、内存、GPU 看时间窗平均值，达到阈值并持续到设定时长后提醒；超过阈值 5 个百分点为风险。磁盘空间立即判断；GPU 温度 ≥85°C、功耗达到上限的 95% 的保护提醒跟随 GPU 开关。',
+      settingsTemplatesTitle: '阈值模板',
+      settingsTemplatesHint: '只套用阈值和持续时间到当前草稿，不会自动勾选任何提醒规则；点击保存后生效。',
+      settingsTemplateRelaxed: '宽松',
+      settingsTemplateBalanced: '均衡',
+      settingsTemplateStrict: '严格',
+      settingsScheduleTitle: '提醒日程',
+      settingsScheduleHint: '启用后只在本地时间窗口内评估和生成提醒；跨夜（如 22–6）受支持；开始与结束小时相同表示全天；仅工作日时周一至周五生效。日程外活动事件会结束，重新进入日程时按现有历史窗口重新评估。',
+      settingsScheduleEnabled: '仅按日程启用提醒',
+      settingsScheduleWeekdaysOnly: '仅工作日',
+      settingsScheduleStartHour: '开始小时（0–23）',
+      settingsScheduleEndHour: '结束小时（0–23）',
       settingsAlertCpu: 'CPU 持续高占用',
       settingsAlertMemory: '内存压力',
       settingsAlertDisk: '磁盘空间不足',
@@ -526,6 +576,17 @@ window.__ModuleLoader__.load({
       settingsSamplingHint: 'Default 2 seconds. History and alerts continue at the new interval after saving.',
       settingsAlertsTitle: 'Alert thresholds',
       settingsAlertsHint: 'All alert rules are off by default; enable only the events you want. CPU, memory and GPU use a window average and alert once the value stays above the threshold for the duration; 5 points above it is critical. Disk space is checked immediately; GPU temperature ≥85°C and GPU power at 95% of its limit follow the GPU switch.',
+      settingsTemplatesTitle: 'Threshold templates',
+      settingsTemplatesHint: 'Only applies thresholds and durations to the current draft; it never enables an alert rule. Click Save to apply.',
+      settingsTemplateRelaxed: 'Relaxed',
+      settingsTemplateBalanced: 'Balanced',
+      settingsTemplateStrict: 'Strict',
+      settingsScheduleTitle: 'Alert schedule',
+      settingsScheduleHint: 'When enabled, alerts are evaluated and created only inside the local-time window. Overnight windows (for example 22–6) work; equal start and end hours mean all day; Weekdays only limits it to Monday–Friday. Active events end outside the schedule and are evaluated again from existing history when the window reopens.',
+      settingsScheduleEnabled: 'Enable alerts only on schedule',
+      settingsScheduleWeekdaysOnly: 'Weekdays only',
+      settingsScheduleStartHour: 'Start hour (0–23)',
+      settingsScheduleEndHour: 'End hour (0–23)',
       settingsAlertCpu: 'Sustained CPU usage',
       settingsAlertMemory: 'Memory pressure',
       settingsAlertDisk: 'Low disk space',
@@ -3545,6 +3606,10 @@ window.__ModuleLoader__.load({
         processCpuThresholdPercent: text('processCpuThresholdPercent'),
         processMemoryThresholdPercent: text('processMemoryThresholdPercent'),
         processDurationSeconds: text('processDurationSeconds'),
+        alertScheduleEnabled: bool('alertScheduleEnabled'),
+        alertScheduleStartHour: text('alertScheduleStartHour'),
+        alertScheduleEndHour: text('alertScheduleEndHour'),
+        alertScheduleWeekdaysOnly: bool('alertScheduleWeekdaysOnly'),
         showCpu: bool('showCpu'),
         showMemory: bool('showMemory'),
         showDisks: bool('showDisks'),
@@ -3580,13 +3645,15 @@ window.__ModuleLoader__.load({
       const budgetStartDay = parseBoundedNumber(draft.electricityBudgetStartDay, 1, 28)
       const quietStart = parseBoundedNumber(draft.notifyQuietStartHour, 0, 23)
       const quietEnd = parseBoundedNumber(draft.notifyQuietEndHour, 0, 23)
+      const scheduleStart = parseBoundedNumber(draft.alertScheduleStartHour, 0, 23)
+      const scheduleEnd = parseBoundedNumber(draft.alertScheduleEndHour, 0, 23)
       if (price === null || sampling === null || cpuThreshold === null || cpuDuration === null
         || memoryThreshold === null || memoryDuration === null || diskThreshold === null
         || diskLatencyThreshold === null || diskQueueThreshold === null
         || gpuThreshold === null || gpuDuration === null
         || processCpuThreshold === null || processMemoryThreshold === null
         || processDuration === null || budget === null || quietStart === null || quietEnd === null
-        || budgetStartDay === null) return null
+        || budgetStartDay === null || scheduleStart === null || scheduleEnd === null) return null
       return {
         electricityPriceYuanPerKwh: price,
         electricityBudgetEnabled: draft.electricityBudgetEnabled === true,
@@ -3612,6 +3679,10 @@ window.__ModuleLoader__.load({
         processCpuThresholdPercent: processCpuThreshold,
         processMemoryThresholdPercent: processMemoryThreshold,
         processDurationSeconds: processDuration,
+        alertScheduleEnabled: draft.alertScheduleEnabled === true,
+        alertScheduleStartHour: scheduleStart,
+        alertScheduleEndHour: scheduleEnd,
+        alertScheduleWeekdaysOnly: draft.alertScheduleWeekdaysOnly === true,
         showCpu: draft.showCpu === true,
         showMemory: draft.showMemory === true,
         showDisks: draft.showDisks === true,
@@ -3667,6 +3738,14 @@ window.__ModuleLoader__.load({
         : DEFAULT_ELECTRICITY_PRICE
       const updateDraft = (field, value) => {
         setDraft(previous => ({ ...previous, [field]: value }))
+        if (notice !== null) setNotice(null)
+      }
+      const applyAlertTemplate = template => {
+        setDraft(previous => {
+          const next = { ...previous }
+          for (const [field, value] of Object.entries(template.values)) next[field] = String(value)
+          return next
+        })
         if (notice !== null) setNotice(null)
       }
 
@@ -3852,6 +3931,40 @@ window.__ModuleLoader__.load({
 
         settingsGroup('alerts', t('settingsGroupAlerts'), [
           h('p', { key: 'alertsHint', className: 'dsh-sysmonSettings__hint' }, t('settingsAlertsHint')),
+          h('div', { key: 'alertTemplates', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsTemplatesTitle')),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsTemplatesHint')),
+            h('div', { className: 'dsh-sysmonSettings__row' },
+              ALERT_TEMPLATES.map(template => h('button', {
+                key: template.id,
+                type: 'button',
+                className: 'dsh-sysmonSettings__button dsh-sysmonSettings__button--secondary',
+                'data-template': template.id,
+                onClick: () => applyAlertTemplate(template),
+              }, t(template.labelKey))))),
+          h('div', { key: 'alertSchedule', className: 'dsh-sysmonSettings__section' },
+            h('div', { className: 'dsh-sysmonSettings__sectionTitle' }, t('settingsScheduleTitle')),
+            h('p', { className: 'dsh-sysmonSettings__hint' }, t('settingsScheduleHint')),
+            h('div', { className: 'dsh-sysmonSettings__checks' },
+              displayToggle('alertScheduleEnabled', 'settingsScheduleEnabled'),
+              displayToggle('alertScheduleWeekdaysOnly', 'settingsScheduleWeekdaysOnly')),
+            h('div', null,
+              numberField(
+                'alertScheduleStartHour',
+                t('settingsScheduleStartHour'),
+                t('settingsScheduleStartHour'),
+                0,
+                23,
+                1,
+              ),
+              numberField(
+                'alertScheduleEndHour',
+                t('settingsScheduleEndHour'),
+                t('settingsScheduleEndHour'),
+                0,
+                23,
+                1,
+              ))),
           [
             {
               key: 'cpu',
