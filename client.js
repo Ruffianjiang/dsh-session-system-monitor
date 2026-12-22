@@ -2484,7 +2484,10 @@ window.__ModuleLoader__.load({
         const abortTimer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
         try {
           const response = await fetch(SNAPSHOT_ROUTE, {
-            headers: { accept: 'application/json' },
+            headers: {
+              accept: 'application/json',
+              'x-dsh-system-monitor-ui': pollDelayMs() === POLL_MS ? 'active' : 'idle',
+            },
             cache: 'no-store',
             signal: controller.signal,
           })

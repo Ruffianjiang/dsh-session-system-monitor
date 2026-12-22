@@ -21,12 +21,16 @@ import {
   apply,
   Config,
   DEFAULT_ELECTRICITY_PRICE,
+  IDLE_SAMPLING_INTERVAL_MS,
+  UI_ACTIVE_GRACE_MS,
+  hasEnabledAlertRules,
   normalizeBudgetYuan,
   normalizeAlertDuration,
   normalizeAlertThreshold,
   normalizeBoundedInteger,
   normalizeElectricityPrice,
   normalizeSamplingInterval,
+  readUiActivity,
 } from '../index.js'
 import {
   AlertEngine,
@@ -369,6 +373,14 @@ test('monitor Config is volatile with sensible alert, sampling, visibility, and 
   assert.match(serialized, /"volatile":true/)
   assert.match(serialized, /"min":0/)
   assert.match(serialized, /"max":100/)
+  assert.equal(IDLE_SAMPLING_INTERVAL_MS, 30_000)
+  assert.equal(UI_ACTIVE_GRACE_MS, 10_000)
+  assert.equal(hasEnabledAlertRules(DEFAULT_ALERT_SETTINGS), false)
+  assert.equal(hasEnabledAlertRules({ alerts: { cpu: { enabled: true } } }), true)
+  assert.equal(hasEnabledAlertRules({ alerts: { cpu: { enabled: false } }, budget: { enabled: false } }), false)
+  assert.equal(readUiActivity({ headers: { 'x-dsh-system-monitor-ui': 'ACTIVE' } }), 'active')
+  assert.equal(readUiActivity({ headers: { 'x-dsh-system-monitor-ui': 'idle' } }), 'idle')
+  assert.equal(readUiActivity({ headers: { 'x-dsh-system-monitor-ui': 'other' } }), null)
   assert.equal(normalizeElectricityPrice(0.62), 0.62)
   assert.equal(normalizeElectricityPrice(undefined), 0.5)
   assert.equal(normalizeElectricityPrice(-0.01), 0.5)
@@ -1270,6 +1282,7 @@ test('client factory registers the Session panel section and matching zh/en dict
     assert.ok(fetchCalls.length >= 1)
     assert.equal(fetchCalls[0].url, 'system-monitor/snapshot')
     assert.equal(fetchCalls[0].options.cache, 'no-store')
+    assert.equal(fetchCalls[0].options.headers['x-dsh-system-monitor-ui'], 'active')
     assert.equal(historyCalls.length, 1)
     assert.equal(historyCalls[0].url, 'system-monitor/history?window=60s')
     assert.equal(historyCalls[0].options.cache, 'no-store')

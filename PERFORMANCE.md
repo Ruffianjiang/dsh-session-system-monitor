@@ -14,6 +14,7 @@ Reference baseline and first optimization measurements (Windows 11, 16 logical c
 | Helper working set | ~165–172 MB | ~168 MB steady; roughly 187–250 MB during startup warm-up | ≤190 MB steady after 60s, no upward trend |
 | Raw ring write | ~163 KB every 30s (~20 MB/hour) | ~158 KB every 60s (~9.5 MB/hour) | ≤12 MB/hour in default state |
 | UI polling | 2s visible / 2s hidden | 2s focused / 30s hidden or unfocused, immediate refresh on return | inactive poll ≤30s |
+| Host sampling while UI inactive and all rules off | every 2s | every 30s after ~10s grace; wakes immediately on UI return | ≥30s when fully idle |
 | Top-process enumeration | ~2s | ~4s default (2× sampling interval) | never faster than 2s unless explicitly requested |
 
 These are engineering budgets for this reference machine, not a promise across every PC. Re-measure after any helper, sampling, storage, or UI polling change. If a feature exceeds a gate, optimize it before shipping or make it an explicitly opt-in mode.
@@ -25,7 +26,7 @@ These are engineering budgets for this reference machine, not a promise across e
 1. Reload the plugin and wait at least 60 seconds after the helper starts.
 2. Find the PowerShell process whose command line contains the encoded monitor helper. Sample `Win32_Process.UserModeTime + KernelModeTime` over 15–60 seconds for CPU, and `WorkingSetSize` for memory.
 3. Check `%USERPROFILE%\.dsh\storages\session_system_monitor\raw\ring.json` size and modification time over at least 2 minutes.
-4. Confirm background UI throttling (focused 2s, hidden/unfocused 30s, immediate refresh on return) and that no alerts are generated when rules are off.
+4. Confirm background UI throttling (focused 2s, hidden/unfocused 30s, immediate refresh on return), Host idle sampling (30s after ~10s grace when all rules are off), and that no alerts are generated when rules are off.
 
 Baseline recorded 2026-12-22:
 - helper: average ~8.5% of one logical core, ~10.9% sample, RSS ~165–172 MB

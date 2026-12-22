@@ -18,6 +18,8 @@ const RESET_ROUTE = '/system-monitor/reset'
 const HISTORY_ROUTE = '/system-monitor/history'
 const REPORT_ROUTE = '/system-monitor/report'
 const RAW_PERSIST_INTERVAL_MS = 60_000
+export const IDLE_SAMPLING_INTERVAL_MS = 30_000
+export const UI_ACTIVE_GRACE_MS = 10_000
 
 export const DEFAULT_ELECTRICITY_PRICE = 0.5
 export const DEFAULT_ELECTRICITY_BUDGET_YUAN = 10
@@ -25,6 +27,20 @@ export const DEFAULT_SAMPLING_INTERVAL_SECONDS = DEFAULT_ALERT_SETTINGS.sampling
 const MAX_THRESHOLD_PERCENT = 100
 const MIN_DURATION_SECONDS = 30
 const MAX_DURATION_SECONDS = 900
+
+export function hasEnabledAlertRules(settings) {
+  if (settings?.budget?.enabled === true) return true
+  return Object.values(settings?.alerts ?? {}).some(rule => rule?.enabled === true)
+}
+
+export function readUiActivity(request) {
+  try {
+    const value = String(request?.headers?.['x-dsh-system-monitor-ui'] ?? '').toLowerCase()
+    return value === 'active' || value === 'idle' ? value : null
+  } catch {
+    return null
+  }
+}
 
 /** Validate one user-facing electricity price in CNY per kWh. */
 export function normalizeElectricityPrice(value) {
@@ -387,6 +403,7 @@ export async function apply(ctx, config = {}) {
   let domain = null
   let storageWarned = false
   let lastRawPersistAt = 0
+  let lastUiActiveAt = Date.now()
   const warnStorage = error => {
     if (storageWarned) return
     storageWarned = true
@@ -452,9 +469,19 @@ export async function apply(ctx, config = {}) {
     }
   }
 
+  const readSamplingIntervalMs = () => {
+    const settings = readSettings()
+    const baseInterval = settings.samplingIntervalSeconds * 1000
+    if (hasEnabledAlertRules(settings)) return baseInterval
+    if (lastUiActiveAt === 0 || Date.now() - lastUiActiveAt > UI_ACTIVE_GRACE_MS) {
+      return Math.max(baseInterval, IDLE_SAMPLING_INTERVAL_MS)
+    }
+    return baseInterval
+  }
+
   const monitor = new SystemMonitor({
     getElectricityPrice: readElectricityPrice,
-    getSamplingIntervalMs: () => readSettings().samplingIntervalSeconds * 1000,
+    getSamplingIntervalMs: readSamplingIntervalMs,
     onSample: snapshot => {
       const added = history.add(snapshot)
       if (added === null) return
@@ -507,6 +534,15 @@ export async function apply(ctx, config = {}) {
         response.setHeader('allow', 'GET')
         sendJson(response, 405, { code: 'method-not-allowed', message: 'Use GET' })
         return
+      }
+      const uiActivity = readUiActivity(request)
+      if (uiActivity === 'active') {
+        const now = Date.now()
+        const wasInactive = lastUiActiveAt === 0 || now - lastUiActiveAt > UI_ACTIVE_GRACE_MS
+        lastUiActiveAt = now
+        if (wasInactive) monitor.requestImmediateSample()
+      } else if (uiActivity === 'idle') {
+        lastUiActiveAt = 0
       }
       try {
         const snapshot = await monitor.waitForSnapshot()
